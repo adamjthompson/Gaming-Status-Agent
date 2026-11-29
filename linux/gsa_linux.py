@@ -36,7 +36,7 @@ from datetime import datetime
 import paho.mqtt.client as mqtt
 import psutil
 
-GSA_VERSION = "1.2.1"
+GSA_VERSION = "1.2.2"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -197,6 +197,10 @@ HEROIC_BY_APP = {}
 # Game title -> GOG product ID (Heroic's app name for GOG games), published as
 # "GOG Game ID" so Gaming Status can find the game's GOG achievements exactly.
 GOG_ID_BY_TITLE = {}
+# Extra detection sources added by a host that imports this module, as
+# [(launcher label, fn returning a title or None)]. The Decky plugin adds one
+# for Steam's non-Steam shortcuts. Empty when run on its own.
+EXTERNAL_SOURCES = []
 
 
 def platform_enabled(launcher_name):
@@ -980,7 +984,8 @@ def resolve_sources(snapshot):
 
     Steam leads: its AppId is exact, and a Steam game started from Lutris or
     Heroic is still a Steam game. Heroic's install-folder match is next, then
-    Lutris, then the emulators, then Custom rules as the catch-all. The poller and
+    Lutris, then the emulators, then any EXTERNAL_SOURCES a host added (the
+    Decky plugin's non-Steam shortcuts), then Custom rules as the catch-all. The poller and
     diagnostics both walk this list, so the report never disagrees with what
     is published.
     """
@@ -1007,6 +1012,8 @@ def resolve_sources(snapshot):
     for label in PINE_EMULATORS:
         if platform_enabled(label):
             resolved.append((label, run(label, lambda l=label: find_pine_game(l, snapshot))))
+    for label, fn in EXTERNAL_SOURCES:
+        resolved.append((label, run(label, fn)))
     if platform_enabled("Custom"):
         resolved.append(("Custom", run("Custom", lambda: find_custom_game(snapshot))))
     return resolved
