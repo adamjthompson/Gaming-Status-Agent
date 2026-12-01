@@ -12,6 +12,7 @@ over MQTT. It detects games from the following launchers and publishes a single 
 - Minecraft
 - PCSX2 (PlayStation 2 emulator)
 - Playnite (including emulated titles launched through Playnite)
+- RetroArch
 - Riot Games
 - Roblox
 - Rockstar Games
@@ -26,6 +27,7 @@ A separate Linux version covers the following (see [Linux](#linux)):
 - Heroic (Epic, GOG, and Amazon)
 - Lutris
 - PCSX2
+- RetroArch
 - RPCS3 (experimental)
 - Steam (native and Proton)
 
@@ -110,6 +112,7 @@ title. Attributes:
 | `OS` | `Windows` or `Linux` |
 | `Epic Sandbox ID` | *(Windows)* The running Epic game's catalog ID, e.g. `9773aa1aa54f4f7b80e44bef04986cea`, or `None`. Gaming Status uses it to find the game's Epic achievements exactly |
 | `GOG Game ID` | The running GOG game's product ID, e.g. `1207658995`, or `None`. Gaming Status uses it to find the game's GOG achievements exactly |
+| `Console` | The system an emulator is running the game for, e.g. `Super Nintendo` for RetroArch or `PlayStation 2` for PCSX2, or `None` |
 | `Ubisoft Game ID` | *(Windows)* The running Ubisoft game's ID, e.g. `1713`, or `None` |
 | `Ubisoft Topic` | *(Windows)* Where the Ubisoft achievements and library are published (see [Ubisoft achievements](#ubisoft-achievements-and-library)), or `None` when that's switched off |
 
@@ -214,21 +217,26 @@ after the same checks.
 
 Gaming Status Agent uses whichever source knows the game's real name, in this order:
 
-1. **Epic** — reads the launcher log for game starts and the local manifests for
+1. **RetroArch** *(off by default)* — asks RetroArch for the loaded game over
+   its network commands. It only answers while a game is loaded, so it can
+   go first: that way the Steam copy of RetroArch reports the game rather
+   than a Steam game called "RetroArch". See
+   [Emulators](#emulators) below.
+2. **Epic** — reads the launcher log for game starts and the local manifests for
    real titles. Exits are detected by watching the game's process, because
    Epic's log does not reliably announce them.
-2. **Steam** *(off by default)* — reads the appid Steam itself reports as
+3. **Steam** *(off by default)* — reads the appid Steam itself reports as
    running from its client registry key, and names it from the
    `appmanifest_*.acf` files across every Steam library on the machine.
-3. **GOG** — reads GOG Galaxy's registry entries. Matches on the game's
+4. **GOG** — reads GOG Galaxy's registry entries. Matches on the game's
    executable, so it works even when a DRM-free game is started straight from a
    shortcut with Galaxy closed.
-4. **Battle.net** — reads Blizzard's uninstall entries for install locations,
+5. **Battle.net** — reads Blizzard's uninstall entries for install locations,
    then matches any process running from inside one.
-5. **Xbox / Microsoft Store** *(off by default)* — reads installed Store
+6. **Xbox / Microsoft Store** *(off by default)* — reads installed Store
    packages from the app registry, keeps the ones carrying a game manifest, and
    matches any process running from inside a package folder.
-6. **Riot Games, HoYoverse, Minecraft, Roblox, and Rockstar Games** *(off by default)* — matched by the
+7. **Riot Games, HoYoverse, Minecraft, Roblox, and Rockstar Games** *(off by default)* — matched by the
    game's own executable, so lobbies and launchers never count as playing.
    League of Legends and Teamfight Tactics share one executable; the game's
    local Live Client Data API tells them apart once a match has loaded.
@@ -238,10 +246,10 @@ Gaming Status Agent uses whichever source knows the game's real name, in this or
    it reports as "Roblox" rather than the experience being played.
    Rockstar Games covers titles bought from Rockstar directly; Steam and Epic
    copies still report under those stores.
-7. **PCSX2 and RPCS3** *(off by default)* — ask the running emulator for the
+8. **PCSX2 and RPCS3** *(off by default)* — ask the running emulator for the
    game's title over PINE, its control port. See
-   [Emulators](#emulators-pcsx2-and-rpcs3) below.
-8. **Window ancestry** — for everything else, finds a visible window whose
+   [Emulators](#emulators) below.
+9. **Window ancestry** — for everything else, finds a visible window whose
    process descends from a known launcher and uses its title.
 
 Sources that know a game's real name outrank raw window titles, so a
@@ -280,12 +288,40 @@ These are matched by fixed executable names rather than a launcher's own
 records, so they stay off until you switch them on under **Platforms**. Once
 HoYoverse is on, a Custom Games rule for `genshinimpact.exe` is no longer needed.
 
-### Emulators (PCSX2 and RPCS3)
+### Emulators
 
-PCSX2 (PlayStation 2) and RPCS3 (PlayStation 3) can each report the game
-you're playing over PINE, a control interface built into the emulator. Both
-are off by default, because nothing works until it's turned on in the
-emulator too.
+RetroArch, PCSX2 (PlayStation 2) and RPCS3 (PlayStation 3) can each report the
+game you're playing through a control interface built into the emulator: network
+commands for RetroArch, PINE for the other two. All three are off by default,
+because nothing works until it's turned on in the emulator too. The sensor's
+`Console` attribute names the system the game is for.
+
+**RetroArch**
+1. Turn on *Settings → Network → Network Commands*, and leave *Network Command
+   Port* at the default **55355**. In `retroarch.cfg` that's
+   `network_cmd_enable = "true"`.
+2. Restart RetroArch once so it starts listening.
+3. In Gaming Status Agent, switch on **RetroArch** under **Platforms**.
+
+RetroArch reports the game's file name, so Gaming Status Agent tidies it into a
+title: region, revision and dump tags go, and a trailing ", The" moves to the
+front. `Legend of Zelda, The - A Link to the Past (USA) [!]` is published as
+`The Legend of Zelda - A Link to the Past`, which finds cover art and keeps
+regional copies under one playtime. A game paused in RetroArch's menu still
+counts as playing.
+
+`Console` comes from the core, not the game, so a core that runs several
+systems reports its main one. Genesis Plus GX shows `Sega Genesis` even for a
+Game Gear game, and Gambatte shows `Game Boy` for Game Boy Color games.
+
+RetroArch listens on every network interface by default. To keep it to this
+computer, set `network_cmd_bind_address = "127.0.0.1"` in `retroarch.cfg`;
+Gaming Status Agent only ever asks on `127.0.0.1`. On Windows, the firewall may
+ask whether RetroArch can use the network the first time Network Commands are
+on; local requests work either way.
+
+Because RetroArch is checked first, a RetroArch game started from Lutris or
+Playnite reports under RetroArch with the tidied title.
 
 **PCSX2**
 1. Turn on PINE under *Settings → Advanced → PINE*, and leave the slot at the
@@ -302,9 +338,10 @@ emulator too.
 RPCS3 support hasn't been tested on many setups. If it doesn't pick
 up your game, please report it with your Run Diagnostics output.
 
-If you changed the slot or port, set `PCSX2_PINE_SLOT` or `RPCS3_IPC_SLOT` in
-`gsa_config.json` to match (Windows only; on Linux the socket is found
-automatically). A game launched from Playnite also reports under the emulator
+If you changed RetroArch's port, set `RETROARCH_CMD_PORT` in `gsa_config.json`
+to match. If you changed PCSX2's or RPCS3's slot or port, set
+`PCSX2_PINE_SLOT` or `RPCS3_IPC_SLOT` (Windows only; on Linux the socket is
+found automatically). A game launched from Playnite also reports under the emulator
 with its proper title, rather than as Playnite with the emulator's window
 title.
 
@@ -376,6 +413,12 @@ here because they're handy to set when deploying the same config to several PCs:
 | `ENABLE_MINECRAFT` | `false` |
 | `ENABLE_ROBLOX` | `false` |
 | `ENABLE_ROCKSTAR` | `false` |
+| `ENABLE_PCSX2` | `false` |
+| `ENABLE_RPCS3` | `false` |
+| `ENABLE_RETROARCH` | `false` |
+| `PCSX2_PINE_SLOT` | `28011` — *(Windows)* PCSX2's PINE slot; see [Emulators](#emulators) |
+| `RPCS3_IPC_SLOT` | `28012` — *(Windows)* RPCS3's IPC port |
+| `RETROARCH_CMD_PORT` | `55355` — RetroArch's Network Command Port |
 | `UBISOFT_ACHIEVEMENTS` | `true` — send [Ubisoft achievements and library](#ubisoft-achievements-and-library) to Home Assistant |
 
 A switched-off platform is skipped completely — its registry and manifest scans
@@ -457,7 +500,8 @@ report on your clipboard for a bug report. It contains no passwords.
 | Sensor stuck on an old game | Use Force Offline. If it recurs, send the diagnostics report |
 | A Steam or Xbox game isn't detected | Both start switched off. Turn them on under **Platforms**, or use HA's own Steam/Xbox integration |
 | An Xbox game reports an odd name | Its Store display name couldn't be resolved, so the package id was used. Add a Custom Games rule to override it |
-| Wrong name for an emulated game | Add a Custom Games rule matching the window title |
+| Wrong name for an emulated game | For RetroArch, PCSX2 or RPCS3, switch the emulator on under **Platforms** and in the emulator (see [Emulators](#emulators)). Otherwise add a Custom Games rule matching the window title |
+| RetroArch is running but its game isn't detected | Network Commands aren't on, RetroArch wasn't restarted after turning them on, or its port doesn't match `RETROARCH_CMD_PORT`. Diagnostics shows RetroArch's answer |
 | A game isn't detected at all | Diagnostics will show its window and process chain. If its launcher shows as `UNRECOGNISED`, open an issue with that line |
 | Ubisoft games named `Unknown Ubisoft Game (1234)` | The catalog didn't have that id. Add a `UBISOFT_OVERRIDES` entry, and consider opening a PR against the catalog |
 
@@ -510,8 +554,9 @@ exactly like the Windows agent.
 | **Steam**, native and Proton *(off by default, as on Windows)* | Steam starts every game through its `reaper` wrapper with `AppId=<id>`, Proton games included. The title comes from the `appmanifest_*.acf` files in every Steam library. Native, Flatpak and Snap installs of Steam are all found. |
 | **Epic, GOG, Amazon Games** via [Heroic](https://heroicgameslauncher.com) | There are no official Linux clients for these stores, so Heroic is the launcher used. Heroic's installed-games lists give each game's folder; a running process inside that folder is that game, reported under its store (Epic, GOG or Amazon Games) with that store's gamertag. Native and Flatpak installs of Heroic are both found, and games installed or moved while the agent is running are picked up automatically. |
 | **Lutris** | Reads the game name Lutris gives the game's process. A Steam game started from Lutris still reports as Steam. |
-| **PCSX2** | Asks the running emulator for the game's title over PINE, PCSX2's control socket. Native, AppImage and Flatpak builds all work. *Off by default.* See [Emulators](#emulators-pcsx2-and-rpcs3) for setup. |
-| **RPCS3** *(experimental)* | The same as PCSX2, over RPCS3's IPC server (`rpcs3.sock`). *Off by default.* See [Emulators](#emulators-pcsx2-and-rpcs3) for setup. |
+| **PCSX2** | Asks the running emulator for the game's title over PINE, PCSX2's control socket. Native, AppImage and Flatpak builds all work. *Off by default.* See [Emulators](#emulators) for setup. |
+| **RPCS3** *(experimental)* | The same as PCSX2, over RPCS3's IPC server (`rpcs3.sock`). *Off by default.* See [Emulators](#emulators) for setup. |
+| **RetroArch** | Asks RetroArch for the loaded game over its network commands (UDP port 55355), and tidies the file name into a title. Native, AppImage, Flatpak and Steam builds all work, EmuDeck's included. Checked before Steam, so the Steam build reports the game. *Off by default.* See [Emulators](#emulators) for setup. |
 | **Custom** | Rules by process name (use `game.exe` for a Wine or Proton game) or by window title. Window-title rules need an X11 session and `wmctrl`. Wayland doesn't allow listing other apps' windows, so use process-name rules there. |
 
 ### Install
@@ -565,7 +610,7 @@ version shows up in the log and as the Home Assistant
 ### Diagnostics
 
 `python3 linux/gsa_linux.py --diagnose` prints what the agent finds (Steam libraries,
-Heroic installs, emulator PINE sockets, running launchers) and what it would publish right now. The
+Heroic installs, emulator PINE sockets, RetroArch's answer, running launchers) and what it would publish right now. The
 tray's **Run Diagnostics** shows the same report.
 
 ### More than one computer
