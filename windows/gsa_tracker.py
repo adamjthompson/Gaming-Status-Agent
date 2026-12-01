@@ -29,7 +29,7 @@ import psutil
 
 import gsa_ubisoft
  
-GSA_VERSION = "1.5.2"
+GSA_VERSION = "1.6.0"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -233,6 +233,10 @@ DEFAULT_CONFIG = {
     # Off until asked for: it only works once RPCS3's IPC server is switched on.
     "ENABLE_RPCS3": False,
     "RPCS3_IPC_SLOT": 28012,
+    # Off until asked for: it only works once Network Commands are switched on
+    # in RetroArch. The UDP port must match RetroArch's network_cmd_port.
+    "ENABLE_RETROARCH": False,
+    "RETROARCH_CMD_PORT": 55355,
     "MQTT_BROKER": "192.168.1.xxx",
     "MQTT_PORT": 1883,
     # Blank so a broker that allows anonymous access connects on first run.
@@ -296,6 +300,7 @@ PLATFORM_ENABLE_KEYS = {
     "Rockstar Games": "ENABLE_ROCKSTAR",
     "PCSX2": "ENABLE_PCSX2",
     "RPCS3": "ENABLE_RPCS3",
+    "RetroArch": "ENABLE_RETROARCH",
     "Custom": "ENABLE_CUSTOM"
 }
 
@@ -304,12 +309,13 @@ PLATFORM_ENABLE_KEYS = {
 # catch-all. Detection priority is set separately, in resolve_named_sources().
 PLATFORM_ORDER = ("Amazon Games", "Battle.net", "EA", "Epic", "GOG",
                   "HoYoverse", "Minecraft", "PCSX2", "Playnite", "Riot Games",
-                  "Roblox", "Rockstar Games", "RPCS3", "Steam", "Ubisoft", "Xbox",
-                  "Custom")
+                  "RetroArch", "Roblox", "Rockstar Games", "RPCS3", "Steam", "Ubisoft",
+                  "Xbox", "Custom")
 
 # Shown after a platform's name wherever platforms are listed.
 PLATFORM_NOTES = {"PCSX2": "needs PINE enabled in PCSX2",
-                  "RPCS3": "experimental; needs IPC enabled in RPCS3"}
+                  "RPCS3": "experimental; needs IPC enabled in RPCS3",
+                  "RetroArch": "needs Network Commands enabled in RetroArch"}
 
 
 def platform_enabled(launcher_name):
@@ -1563,6 +1569,7 @@ def publish_global_state(status, game_title, launcher_name, wait=False):
             "OS": "Windows",
             "Epic Sandbox ID": epic_sandbox_id(GLOBAL_STATE["launcher"], game_title),
             "GOG Game ID": gog_game_id(GLOBAL_STATE["launcher"], game_title),
+            "Console": console_for(GLOBAL_STATE["launcher"], game_title),
             "Ubisoft Game ID": ubisoft_game_id(GLOBAL_STATE["launcher"]),
             "Ubisoft Topic": ubisoft_topic_field()
         }
@@ -1597,6 +1604,7 @@ def _offline_payload():
         "OS": "Windows",
         "Epic Sandbox ID": "None",
         "GOG Game ID": "None",
+        "Console": "None",
         "Ubisoft Game ID": "None",
         "Ubisoft Topic": ubisoft_topic_field()
     }
@@ -1770,6 +1778,7 @@ def republish_current_state():
         "OS": "Windows",
         "Epic Sandbox ID": epic_sandbox_id(state["launcher"], state["game"]),
         "GOG Game ID": gog_game_id(state["launcher"], state["game"]),
+        "Console": console_for(state["launcher"], state["game"]),
         "Ubisoft Game ID": ubisoft_game_id(state["launcher"]),
         "Ubisoft Topic": ubisoft_topic_field()
     }
@@ -2148,7 +2157,7 @@ def snapshot_processes():
 # all, so a machine with everything switched off does no work per tick.
 PROCESS_BACKED_PLATFORMS = ("Epic", "Steam", "GOG", "Battle.net", "Xbox",
                             "Riot Games", "HoYoverse", "Minecraft", "Roblox",
-                            "Rockstar Games", "PCSX2", "RPCS3", "Custom")
+                            "Rockstar Games", "PCSX2", "RPCS3", "RetroArch", "Custom")
 
 
 def poll_work_needed():
@@ -2221,9 +2230,10 @@ _LEAGUE_MODE = {"title": None, "checked": 0.0, "failed": -1e9}
 # and needs a restart once enabled.
 PINE_EMULATORS = {
     "PCSX2": {"exes": {"pcsx2-qt.exe", "pcsx2.exe"}, "slot_key": "PCSX2_PINE_SLOT",
-              "slot": 28011,
+              "slot": 28011, "console": "PlayStation 2",
               "setup": "Is PINE switched on in PCSX2's Advanced settings?"},
     "RPCS3": {"exes": {"rpcs3.exe"}, "slot_key": "RPCS3_IPC_SLOT", "slot": 28012,
+              "console": "PlayStation 3",
               "setup": "Is the IPC server switched on in RPCS3's Advanced settings?"},
 }
 PINE_MSG_TITLE = 0x0B
@@ -2295,6 +2305,160 @@ def find_pine_game(label, running_exes):
     _log_pine_error(label, None)
     return title
 
+# --- RETROARCH ---
+# RetroArch answers plain-text commands over UDP once Network Commands are
+# switched on (Settings > Network > Network Commands, off by default, port
+# 55355). GET_STATUS replies "GET_STATUS PLAYING <system id>,<content name>"
+# (PAUSED while its menu is open), or "GET_STATUS CONTENTLESS" with no game
+# loaded. The system id belongs to the running core, not the game, so a
+# multi-system core reports its main system. The content name is the game
+# file's name without its folder or extension.
+RETROARCH_EXES = {"retroarch.exe"}
+RETROARCH_DEFAULT_PORT = 55355
+RETROARCH_SETUP = ("Are Network Commands switched on in RetroArch's Network settings, "
+                   "on the port set as RETROARCH_CMD_PORT?")
+
+# Core system ids (the systemid of libretro's core info files) -> the console
+# published as "Console". Anything else is shown as its id, tidied.
+RETROARCH_SYSTEMS = {
+    "3do": "3DO", "3ds": "Nintendo 3DS", "atari_2600": "Atari 2600",
+    "atari_5200": "Atari 5200", "atari_7800": "Atari 7800",
+    "atari_jaguar": "Atari Jaguar", "atari_lynx": "Atari Lynx", "atari_st": "Atari ST",
+    "cdi": "Philips CD-i", "colecovision": "ColecoVision",
+    "commodore_amiga": "Amiga", "commodore_c64": "Commodore 64", "cpc": "Amstrad CPC",
+    "dos": "DOS", "dreamcast": "Sega Dreamcast", "fb_alpha": "Arcade",
+    "game_boy": "Game Boy", "game_boy_advance": "Game Boy Advance",
+    "gamecube": "GameCube", "intellivision": "Intellivision", "mame": "Arcade",
+    "master_system": "Sega Master System", "mega_drive": "Sega Genesis",
+    "msx": "MSX", "nds": "Nintendo DS", "neo_geo_cd": "Neo Geo CD",
+    "neo_geo_pocket": "Neo Geo Pocket", "neogeo": "Neo Geo", "nes": "NES",
+    "nintendo_64": "Nintendo 64", "odyssey2": "Odyssey 2", "pc_98": "PC-98",
+    "pc_engine": "PC Engine", "playstation": "PlayStation",
+    "playstation2": "PlayStation 2", "playstation_portable": "PSP",
+    "playstation_vita": "PlayStation Vita", "pokemon_mini": "Pokémon Mini",
+    "scummvm": "ScummVM", "sega_saturn": "Sega Saturn", "sharp_x68000": "Sharp X68000",
+    "super_nes": "Super Nintendo", "vectrex": "Vectrex", "virtual_boy": "Virtual Boy",
+    "wiiu": "Wii U", "wonderswan": "WonderSwan", "xbox": "Xbox",
+    "zx_spectrum": "ZX Spectrum",
+}
+
+# Extensions taken off a content name. RetroArch already leaves the extension
+# off, so this only matters for builds that don't; a fixed list keeps names
+# such as "Mr.Do" whole.
+ROM_EXTENSIONS = {
+    "7z", "32x", "a26", "a52", "a78", "bin", "cdi", "chd", "col", "cso", "cue", "fds",
+    "gb", "gba", "gbc", "gcm", "gdi", "gen", "gg", "img", "int", "iso", "j64", "lnx",
+    "m3u", "md", "n64", "nds", "nes", "ngc", "ngp", "pbp", "pce", "rvz", "sfc", "sg",
+    "smc", "smd", "sms", "v64", "vb", "wbfs", "ws", "wsc", "z64", "zip",
+}
+_ROM_TAG_RE = re.compile(r'\s*(\([^()]*\)|\[[^\[\]]*\])\s*$')
+_ROM_ARTICLE_RE = re.compile(r'^(.*\S), (The|A|An)$')
+
+# Game title -> console, for the RetroArch game being published. Kept per
+# title, as GOG_ID_BY_TITLE is, so a republish sends the same console.
+RETROARCH_CONSOLE_BY_TITLE = {}
+
+
+def clean_rom_title(name):
+    """A game title from a ROM file name: "Legend of Zelda, The - A Link to the
+    Past (USA) [!]" -> "The Legend of Zelda - A Link to the Past". Region,
+    revision and dump tags go, so cover art matches and regional copies share
+    one playtime."""
+    raw = str(name or "").strip()
+    title = re.split(r'\.(?:zip|7z)#', raw, flags=re.IGNORECASE)[-1]
+    title = title.replace("\\", "/").rsplit("/", 1)[-1]
+    stem, ext = os.path.splitext(title)
+    if stem and ext[1:].lower() in ROM_EXTENSIONS:
+        title = stem
+    if " " not in title and "_" in title:
+        title = title.replace("_", " ")
+    previous = None
+    while previous != title:
+        previous = title
+        title = _ROM_TAG_RE.sub("", title)
+    head, sep, rest = title.partition(" - ")
+    article = _ROM_ARTICLE_RE.match(head)
+    if article:
+        head = f"{article.group(2)} {article.group(1)}"
+    title = " ".join((head + sep + rest).split())
+    return title or raw
+
+
+def retroarch_console(system_id):
+    """The console name for a RetroArch core's system id, or None."""
+    system_id = str(system_id or "").strip()
+    if not system_id or system_id.upper() == "UNKNOWN":
+        return None
+    known = RETROARCH_SYSTEMS.get(system_id.lower())
+    if known:
+        return known
+    if "_" in system_id or system_id.islower():
+        return system_id.replace("_", " ").title()
+    # No system id, so RetroArch sent the core's own name (e.g. "Snes9x").
+    return system_id
+
+
+def parse_retroarch_status(reply):
+    """(state, system id, content name) from a GET_STATUS reply, or None when
+    no game is loaded. Raises ValueError for anything that isn't a reply."""
+    text = reply.decode("utf-8", "replace") if isinstance(reply, bytes) else str(reply)
+    text = text.strip()
+    if not text.startswith("GET_STATUS "):
+        raise ValueError(f"unexpected RetroArch reply {text[:60]!r}")
+    state, _, rest = text[len("GET_STATUS "):].partition(" ")
+    if state not in ("PLAYING", "PAUSED"):
+        return None
+    system_id, _, content = rest.partition(",")
+    # The libretro docs show a trailing ",crc32=..." field; drop it if sent.
+    content = re.sub(r',crc32=[0-9A-Fa-f]*$', "", content).strip()
+    if not content or content.upper() == "UNKNOWN":
+        return None
+    return state, system_id.strip(), content
+
+
+def retroarch_port():
+    return _coerce_int(CONFIG.get("RETROARCH_CMD_PORT"), RETROARCH_DEFAULT_PORT, 1, 65535)
+
+
+def retroarch_query(port):
+    """RetroArch's parsed GET_STATUS answer on this machine, or None."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(PINE_TIMEOUT)
+        sock.sendto(b"GET_STATUS", ("127.0.0.1", port))
+        reply, _ = sock.recvfrom(4096)
+    return parse_retroarch_status(reply)
+
+
+def find_retroarch_game(running_exes):
+    # Only asked while RetroArch runs, so an idle poll sends nothing.
+    if not RETROARCH_EXES & running_exes:
+        return None
+    port = retroarch_port()
+    try:
+        status = retroarch_query(port)
+    except (OSError, ValueError) as e:
+        _log_pine_error("RetroArch", f"RetroArch is running but didn't answer on UDP port "
+                                     f"{port} ({e}). {RETROARCH_SETUP}")
+        return None
+    _log_pine_error("RetroArch", None)
+    if not status:
+        return None
+    _, system_id, content = status
+    title = clean_rom_title(content)[:MAX_TITLE_LEN]
+    if len(RETROARCH_CONSOLE_BY_TITLE) > 100:
+        RETROARCH_CONSOLE_BY_TITLE.clear()
+    RETROARCH_CONSOLE_BY_TITLE[title] = retroarch_console(system_id)
+    return title
+
+
+def console_for(launcher, game_title):
+    """The "Console" payload value: the system an emulator is running the
+    published game on, else "None" (which Gaming Status ignores)."""
+    if launcher == "RetroArch":
+        return RETROARCH_CONSOLE_BY_TITLE.get(game_title) or "None"
+    emu = PINE_EMULATORS.get(launcher)
+    return emu["console"] if emu else "None"
+
 
 def league_mode_title():
     """ "Teamfight Tactics" or "League of Legends" for the running League game."""
@@ -2357,7 +2521,10 @@ def resolve_named_sources(processes, epic_title, running_exes=frozenset(),
     are switched off. The poller and the diagnostics report both walk this, so
     the report can never disagree with what would actually be published.
 
-    Epic leads because its log names the game outright. Steam is next because
+    RetroArch leads: it only names a game while one is loaded, and otherwise
+    the Steam build of RetroArch would be reported as a Steam game called
+    "RetroArch". Epic is next because its log names the game outright. Steam
+    follows because
     RunningAppID is an exact signal from the client itself. Xbox sits below the
     registry-backed sources because a package root match is the broadest test
     here and should not outrank a precise one. Ubisoft follows Steam: a Ubisoft
@@ -2365,6 +2532,7 @@ def resolve_named_sources(processes, epic_title, running_exes=frozenset(),
     products while it boots, and Steam's RunningAppID is the exact answer.
     """
     sources = [
+        ("RetroArch", lambda: find_retroarch_game(running_exes)),
         ("Epic", lambda: epic_title),
         ("Steam", lambda: find_steam_running_game()
             or find_game_by_install_dir(processes, STEAM_BY_DIR)),
@@ -2785,8 +2953,31 @@ def build_diagnostic_report():
         "Roblox": "game executable",
         "Rockstar Games": "game executable",
         "PCSX2": "PINE",
-        "RPCS3": "PINE"
+        "RPCS3": "PINE",
+        "RetroArch": "network commands"
     }
+
+    if platform_enabled("RetroArch"):
+        section("RETROARCH")
+        _port = retroarch_port()
+        if not RETROARCH_EXES & running_exes:
+            out.append(f"  retroarch.exe isn't running (UDP port {_port}).")
+        else:
+            try:
+                _status = retroarch_query(_port)
+            except (OSError, ValueError) as e:
+                out.append(f"  No answer on UDP port {_port} ({e}).")
+                out.append(f"  {RETROARCH_SETUP} Restart RetroArch after switching them on.")
+            else:
+                if _status:
+                    _state, _system, _content = _status
+                    out.append(f"  State   : {_state.lower()} (UDP port {_port})")
+                    out.append(f"  Content : {_content}")
+                    out.append(f"  Title   : {clean_rom_title(_content)}")
+                    out.append(f"  Console : {retroarch_console(_system) or 'unknown'}"
+                               f" (core system {_system})")
+                else:
+                    out.append(f"  Answering on UDP port {_port}; no game loaded.")
 
     section("DETECTION SOURCES, IN PRIORITY ORDER")
     _step = 0
