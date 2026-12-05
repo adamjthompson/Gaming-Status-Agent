@@ -1853,7 +1853,13 @@ class GameLogHandler(FileSystemEventHandler):
             if not match:
                 return
             app_id = match.group(1)
-            entry = self.games_mapping.get(app_id, {})
+            entry = self.games_mapping.get(app_id)
+            if entry is None:
+                # The mapping is read once at startup, so a game installed,
+                # reinstalled or moved since then is missing from it. Re-read
+                # the manifests once for this launch before giving up.
+                entry = self._rescan_epic_manifests(app_id)
+            entry = entry or {}
             title = entry.get("title") or "Unknown Epic Game"
             exe = entry.get("exe", "")
             register_epic_launch(app_id, title, exe, entry.get("namespace", ""))
@@ -1885,6 +1891,23 @@ class GameLogHandler(FileSystemEventHandler):
                 publish_global_state("playing", remaining, self.launcher_name)
             else:
                 publish_global_state("idle", "Offline", "None")
+
+    def _rescan_epic_manifests(self, app_id):
+        """Re-read Epic's manifests after a launch of an unmapped app. Returns
+        the app's entry, or None if it is still not found. Only adds entries,
+        so a manifest that cannot be read this time never drops a known game."""
+        fresh = get_epic_mapping()
+        added = [k for k in fresh if k not in self.games_mapping]
+        self.games_mapping.update(fresh)
+        entry = fresh.get(app_id)
+        if entry:
+            debug_log(f"Epic app {app_id} was not in the startup manifest list; "
+                      f"rescanned and found {entry['title']} "
+                      f"({len(added)} new manifest(s) picked up).")
+        else:
+            debug_log(f"Epic app {app_id} is not in any manifest in "
+                      f"{EPIC_MANIFEST_DIR}, even after a rescan.")
+        return entry
 
     def process_ubisoft_line(self, line):
         if "started with product id" in line or "successfully started for game" in line:
