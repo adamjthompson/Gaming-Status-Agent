@@ -2753,6 +2753,31 @@ class CustomGameTracker(threading.Thread):
 
 
 # --- DIAGNOSTICS ---
+LOCAL_BROKERS = ("localhost", "127.0.0.1", "::1")
+
+
+def plaintext_login_warning():
+    """A warning when the MQTT login would cross the network unencrypted
+    (a username and password set, TLS off, a broker on another machine)."""
+    broker = str(CONFIG.get("MQTT_BROKER", "")).strip().lower()
+    if (CONFIG.get("MQTT_USER") and CONFIG.get("MQTT_PASS") and not CONFIG.get("MQTT_TLS")
+            and broker and broker not in LOCAL_BROKERS):
+        return ("TLS is off, so the MQTT password is sent unencrypted to the broker. "
+                "Turn on TLS in MQTT Settings if your broker supports it (usually port 8883).")
+    return ""
+
+
+_HOME_DIR = os.path.normcase(os.path.expanduser("~"))
+
+
+def _mask_home(path):
+    """A path with the user's profile folder (and so their Windows user name)
+    replaced by %USERPROFILE%, for the shareable diagnostics report."""
+    if path and _HOME_DIR and os.path.normcase(path).startswith(_HOME_DIR):
+        return "%USERPROFILE%" + path[len(_HOME_DIR):]
+    return path
+
+
 def build_diagnostic_report():
     """A plain-text snapshot of what detection currently sees.
 
@@ -2777,6 +2802,9 @@ def build_diagnostic_report():
     out.append(f"  MQTT topic       : {get_state_topic()}")
     out.append(f"  Broker           : {CONFIG.get('MQTT_BROKER', '')}:{CONFIG.get('MQTT_PORT', '')}")
     out.append(f"  TLS              : {'on' if CONFIG.get('MQTT_TLS') else 'off'}")
+    warning = plaintext_login_warning()
+    if warning:
+        out.append(f"  Warning          : {warning}")
     if MQTT_SETUP_ERROR:
         out.append(f"  MQTT             : {MQTT_SETUP_ERROR}")
     out.append(f"  Username set     : {'yes' if CONFIG.get('MQTT_USER') else 'no'}")
@@ -2908,14 +2936,20 @@ def build_diagnostic_report():
         chain = list(ancestor_names(pid, snapshot))
         verdict = find_launcher_ancestor(pid, snapshot)
 
+        # This report is meant to be shared, so the titles of windows that
+        # are known not to be games (browser tabs, chat, documents) are left
+        # out; only possible games show their title.
         note = ""
+        hide_title = True
         if title.lower().endswith(BROWSER_SUFFIXES):
             note = "skipped: browser/Discord-like title"
         elif own_exe in IGNORE_EXES:
             note = "skipped: launcher or helper process, not a game"
         elif own_exe in NON_GAME_EXES:
             note = "skipped: known non-game program, title never published"
-        elif not verdict:
+        else:
+            hide_title = False
+        if not hide_title and not verdict:
             excluded = [n for n in chain if n in ACTIVE_EXCLUSIONS]
             off = [LAUNCHERS[n] for n in chain
                    if n in LAUNCHERS and n not in ACTIVE_LAUNCHERS]
@@ -2925,14 +2959,14 @@ def build_diagnostic_report():
                 note = f"skipped: {off[0]} is switched off in Platforms"
 
         out.append("")
-        out.append(f"  title  : {title[:64]}")
+        out.append(f"  title  : {'<hidden: not a game window>' if hide_title else title[:64]}")
         out.append(f"  pid    : {pid}   exe: {own_exe}   size: {win.get('area', 0):,} px")
         out.append(f"  parents: {' -> '.join(chain) if chain else '<none / chain broken>'}")
         try:
             exe_path = psutil.Process(pid).exe()
         except Exception:
             exe_path = ""
-        out.append(f"  path   : {exe_path or '<unreadable>'}")
+        out.append(f"  path   : {_mask_home(exe_path) or '<unreadable>'}")
         if exe_path and platform_enabled("Xbox"):
             resolved = os.path.normcase(os.path.abspath(exe_path))
             package = next((pkg for root, pkg in XBOX_OTHER_ROOTS.items()
@@ -3984,6 +4018,9 @@ def _start_mqtt():
     password = CONFIG.get("MQTT_PASS", "")
     if user and password:
         client.username_pw_set(user, password)
+    warning = plaintext_login_warning()
+    if warning:
+        debug_log(f"MQTT: {warning}")
 
     if CONFIG.get("MQTT_TLS"):
         try:
@@ -4273,6 +4310,9 @@ def _add_mqtt_rows(win, row=0):
     tls_var = tk.BooleanVar(value=bool(CONFIG.get("MQTT_TLS", False)))
     tk.Checkbutton(win, text="Use TLS (port is usually 8883)",
                    variable=tls_var).grid(row=row, column=1, padx=10, pady=4, sticky="w")
+    row += 1
+    tk.Label(win, text="Without TLS, your MQTT password is sent unencrypted.",
+             fg="gray40").grid(row=row, column=1, padx=10, pady=(0, 4), sticky="w")
     row += 1
 
     tk.Label(win, text="CA Cert (optional)").grid(row=row, column=0, padx=15, pady=8, sticky="e")
