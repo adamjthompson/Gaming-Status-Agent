@@ -3104,13 +3104,13 @@ def build_diagnostic_report():
         elif exe in KNOWN_GAME_EXES:
             role = f"game -> {KNOWN_GAME_EXES[exe][1]}"
         else:
-            role = "UNRECOGNISED"
+            role = "UNRECOGNIZED"
             unknown.append(exe)
         out.append(f"  {exe:36s} {role}")
 
     if unknown:
         out.append("")
-        out.append("  UNRECOGNISED processes are unknown to Gaming Status Agent. Only a process that")
+        out.append("  UNRECOGNIZED processes are unknown to Gaming Status Agent. Only a process that")
         out.append("  actually STARTS games belongs in the launcher list; browser and")
         out.append("  service helpers should be ignored instead.")
 
