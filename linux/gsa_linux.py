@@ -195,6 +195,9 @@ STEAM_BY_APPID = {}
 # seconds for the whole session.
 STEAM_MISSES = {}
 STEAM_MISS_RESCAN_SECONDS = 300
+# Store AppIds are far below 2**31; Steam numbers non-Steam shortcuts from
+# 2**31 up (and some launches pass the 64-bit game ID, larger still).
+STEAM_MAX_STORE_APPID = 2**31 - 1
 STEAM_SCAN_INFO = {"root": "", "libraries": [], "games": 0}
 # [(install dir with trailing slash, title, launcher label)]
 HEROIC_GAMES = []
@@ -511,6 +514,15 @@ def find_steam_game(snapshot):
         if not appid:
             continue
         name = STEAM_BY_APPID.get(appid)
+        if not name and int(appid) > STEAM_MAX_STORE_APPID:
+            # A non-Steam shortcut: Steam gives those AppIds with the top bit
+            # of 32 set (or a 64-bit game ID), which never have a manifest, so
+            # rereading every library's manifests for them is wasted. The
+            # Decky plugin names them through EXTERNAL_SOURCES instead.
+            if appid not in STEAM_MISSES:
+                debug_log(f"Steam AppId {appid} is a non-Steam shortcut; no manifest to read.")
+                STEAM_MISSES[appid] = time.monotonic()
+            continue
         if not name:
             # Installed since startup: rescan rather than wait for a restart.
             # A miss is retried every few minutes, not every poll, which still

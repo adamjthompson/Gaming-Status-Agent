@@ -877,15 +877,25 @@ def get_battlenet_mapping():
 
 
 def find_game_by_install_dir(processes, dir_map):
-    """Return the name of a running game located inside a known install folder."""
+    """Return the name of a running game located inside a known install folder.
+
+    dir_map keys are _normalised_dir() paths (case-folded, trailing
+    separator) and resolved process paths are normalised the same way, so a
+    process is inside an install folder exactly when one of its parent folders
+    is a key. Looking those few parents up beats testing every installed game
+    against every process. If install folders are nested, the innermost wins.
+    """
     if not dir_map:
         return None
     for exe_name, _, resolved in processes:
         if not resolved or exe_name in IGNORE_EXES:
             continue
-        for install_dir, name in dir_map.items():
-            if resolved.startswith(install_dir):
+        end = resolved.rfind(os.sep)
+        while end >= 0:
+            name = dir_map.get(resolved[:end + 1])
+            if name is not None:
                 return name
+            end = resolved.rfind(os.sep, 0, end)
     return None
 
 
@@ -2054,14 +2064,22 @@ class UbisoftReporter(threading.Thread):
         # they belong to arrives.
         sent = self.sent.setdefault(self.base, set())
         new_icons = 0
+        # Grouped by archive so each one is read at most once per scan; an
+        # archive missing every icon still wanted isn't read again until it
+        # changes.
+        wanted = {}
         for game_id, ach_id, archive in icons:
-            key = f"{game_id}/{ach_id}"
-            if key in sent or self.stop_event.is_set():
-                continue
-            data = gsa_ubisoft.read_icon(archive, ach_id)
-            if data and _publish_raw(f"{self.base}/icon/{game_id}/{ach_id}", data):
-                sent.add(key)
-                new_icons += 1
+            if f"{game_id}/{ach_id}" not in sent:
+                wanted.setdefault((archive, game_id), []).append(ach_id)
+        for (archive, game_id), ach_ids in wanted.items():
+            if self.stop_event.is_set():
+                break
+            for ach_id, data in gsa_ubisoft.read_icons(archive, ach_ids).items():
+                if self.stop_event.is_set():
+                    break
+                if _publish_raw(f"{self.base}/icon/{game_id}/{ach_id}", data):
+                    sent.add(f"{game_id}/{ach_id}")
+                    new_icons += 1
         if new_icons:
             _save_sent_icons(self.sent)
             UBISOFT_ACH_INFO["icons_sent"] = len(sent)
