@@ -357,21 +357,61 @@ def read_definitions(paths):
     return defs
 
 
+# archive path -> ((mtime_ns, size), {lower-case entry name: (name, size)}).
+# Lets read_icons() skip an archive that holds none of the icons still wanted
+# without reading it again, until the file changes.
+_ICON_INDEX = {}
+
+
+def _icon_index(archive):
+    st = os.stat(archive)
+    sig = (st.st_mtime_ns, st.st_size)
+    cached = _ICON_INDEX.get(archive)
+    if cached and cached[0] == sig:
+        return cached[1]
+    names = {}
+    z = _open_archive(archive)
+    if z is not None:
+        with z:
+            names = {i.filename.lower(): (i.filename, i.file_size) for i in z.infolist()}
+    _ICON_INDEX[archive] = (sig, names)
+    return names
+
+
+def read_icons(archive, ach_ids):
+    """{achievement id: PNG bytes} for the wanted icons found in one archive,
+    reading the archive at most once. Icons that are missing, too large or not
+    PNGs are left out."""
+    try:
+        index = _icon_index(archive)
+        wanted = {}
+        for ach_id in ach_ids:
+            entry = index.get(f"{ach_id}.png")
+            if entry and entry[1] <= MAX_ICON_BYTES:
+                wanted[ach_id] = entry[0]
+        if not wanted:
+            return {}
+        z = _open_archive(archive)
+        if z is None:
+            return {}
+        out = {}
+        with z:
+            for ach_id, name in wanted.items():
+                try:
+                    data = z.read(name)
+                except Exception:
+                    continue
+                if data.startswith(_PNG_SIGNATURE):
+                    out[ach_id] = data
+        return out
+    except Exception:
+        return {}
+
+
 def read_icon(archive, ach_id):
     """The PNG bytes for one achievement icon, or None (missing, too large, or
     not a PNG)."""
-    try:
-        z = _open_archive(archive)
-        if z is None:
-            return None
-        with z:
-            name = next((n for n in z.namelist() if n.lower() == f"{ach_id}.png"), None)
-            if not name or z.getinfo(name).file_size > MAX_ICON_BYTES:
-                return None
-            data = z.read(name)
-    except Exception:
-        return None
-    return data if data.startswith(_PNG_SIGNATURE) else None
+    return read_icons(archive, [ach_id]).get(ach_id)
 
 
 def spool_files(paths):
