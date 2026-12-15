@@ -392,8 +392,12 @@ def save_config(config=None):
 
     tmp_path = CONFIG_FILE + ".tmp"
     try:
-        os.makedirs(CONFIG_DIR, exist_ok=True)
+        os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
         fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # The mode above only applies when the file is created: a .tmp left
+        # behind by an older version or another tool keeps its own
+        # permissions, and the password is written into it.
+        os.fchmod(fd, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump(to_write, f, indent=4)
             f.flush()
@@ -856,7 +860,17 @@ def pine_socket_paths(label):
     for d in dirs:
         paths.extend(glob.glob(os.path.join(d, emu["socket"])))
         paths.extend(glob.glob(os.path.join(d, emu["socket"] + ".*")))
-    return paths
+    # Without XDG_RUNTIME_DIR the emulator (and this) fall back to /tmp, where
+    # any user can create a socket with the expected name and report a game
+    # of their choosing. Only sockets this user owns are asked.
+    return [path for path in paths if _owned_by_me(path)]
+
+
+def _owned_by_me(path):
+    try:
+        return os.stat(path).st_uid == os.getuid()
+    except OSError:
+        return False
 
 
 def pine_query(path):
@@ -1047,9 +1061,26 @@ def console_for(launcher, game_title):
 
 
 # --- CUSTOM ---
+# Window titles are reused for this long: listing them starts a wmctrl process,
+# which every poll (5 s by default) was too often for a check that rarely
+# changes. A title rule can therefore take up to this long longer to notice a
+# game than an executable rule does.
+WINDOW_TITLE_TTL = 10
+_WINDOW_TITLES = [None, None]  # [monotonic time fetched, titles]
+
+
 def get_window_titles():
     """Window titles, from wmctrl on X11. Wayland gives no way to list other
     applications' windows, so title rules are unavailable there."""
+    fetched, titles = _WINDOW_TITLES
+    if fetched is not None and time.monotonic() - fetched < WINDOW_TITLE_TTL:
+        return titles
+    titles = _read_window_titles()
+    _WINDOW_TITLES[:] = [time.monotonic(), titles]
+    return titles
+
+
+def _read_window_titles():
     if os.environ.get("XDG_SESSION_TYPE") == "wayland" and not os.environ.get("DISPLAY"):
         return None
     if not shutil.which("wmctrl"):
@@ -1115,10 +1146,28 @@ def find_custom_game(snapshot):
 
 
 # --- PROCESSES ---
+HEROIC_LABELS = ("Epic", "GOG", "Amazon Games")
+
+
+def heroic_enabled():
+    return any(platform_enabled(label) for label in HEROIC_LABELS)
+
+
 def snapshot_processes():
-    """pid -> {name, exe, cmdline, ppid, created}, one enumeration per poll."""
+    """pid -> {name, exe, cmdline, ppid, created}, one enumeration per poll.
+
+    Empty when every platform is switched off, since nothing would read it.
+    A process's exe is read only while a Heroic platform is on: Heroic's
+    install-folder match is the only detector that uses it, and reading it
+    for another user's or the kernel's processes fails one process at a time.
+    """
     snapshot = {}
-    for proc in psutil.process_iter(['pid', 'ppid', 'name', 'exe', 'cmdline', 'create_time']):
+    if not any(platform_enabled(name) for name in PLATFORM_ORDER):
+        return snapshot
+    attrs = ['pid', 'ppid', 'name', 'cmdline', 'create_time']
+    if heroic_enabled():
+        attrs.append('exe')
+    for proc in psutil.process_iter(attrs):
         info = proc.info
         snapshot[info['pid']] = {
             "name": (info.get('name') or "").lower(),
@@ -1148,6 +1197,8 @@ def ancestor_pids(pid, snapshot):
 
 def resolve_sources(snapshot):
     """Every enabled source as (label, title or None), in priority order.
+    Diagnostics use this; the poller walks iter_sources() and stops at the
+    first game, so lower-priority detectors (and wmctrl) don't run then.
 
     RetroArch leads: it only names a game while one is loaded, and otherwise
     the Steam build of RetroArch would be reported as a Steam game called
@@ -1158,8 +1209,12 @@ def resolve_sources(snapshot):
     the catch-all. The poller and diagnostics both walk this list, so the
     report never disagrees with what is published.
     """
+    return list(iter_sources(snapshot))
+
+
+def iter_sources(snapshot):
+    """resolve_sources(), one source at a time, so a caller can stop early."""
     prune_env_cache(snapshot)
-    resolved = []
 
     def run(label, fn):
         try:
@@ -1169,25 +1224,27 @@ def resolve_sources(snapshot):
             return None
 
     if platform_enabled("RetroArch"):
-        resolved.append(("RetroArch", run("RetroArch", lambda: find_retroarch_game(snapshot))))
+        yield "RetroArch", run("RetroArch", lambda: find_retroarch_game(snapshot))
     if platform_enabled("Steam"):
-        resolved.append(("Steam", run("Steam", lambda: find_steam_game(snapshot))))
+        yield "Steam", run("Steam", lambda: find_steam_game(snapshot))
 
-    heroic = run("Heroic", lambda: find_heroic_game(snapshot))
-    for label in ("Epic", "GOG", "Amazon Games"):
-        if platform_enabled(label):
-            resolved.append((label, heroic[0] if heroic and heroic[1] == label else None))
+    # Heroic's lists are only read (and its folders matched) while one of
+    # its platforms is on.
+    if heroic_enabled():
+        heroic = run("Heroic", lambda: find_heroic_game(snapshot))
+        for label in HEROIC_LABELS:
+            if platform_enabled(label):
+                yield label, (heroic[0] if heroic and heroic[1] == label else None)
 
     if platform_enabled("Lutris"):
-        resolved.append(("Lutris", run("Lutris", lambda: find_lutris_game(snapshot))))
+        yield "Lutris", run("Lutris", lambda: find_lutris_game(snapshot))
     for label in PINE_EMULATORS:
         if platform_enabled(label):
-            resolved.append((label, run(label, lambda l=label: find_pine_game(l, snapshot))))
+            yield label, run(label, lambda l=label: find_pine_game(l, snapshot))
     for label, fn in EXTERNAL_SOURCES:
-        resolved.append((label, run(label, fn)))
+        yield label, run(label, fn)
     if platform_enabled("Custom"):
-        resolved.append(("Custom", run("Custom", lambda: find_custom_game(snapshot))))
-    return resolved
+        yield "Custom", run("Custom", lambda: find_custom_game(snapshot))
 
 
 # --- MQTT ---
@@ -1732,7 +1789,7 @@ class GamePoller(threading.Thread):
 
     def poll_once(self):
         desired = ("idle", "Offline", "None")
-        for label, title in resolve_sources(snapshot_processes()):
+        for label, title in iter_sources(snapshot_processes()):
             if title:
                 desired = ("playing", title, label)
                 break
@@ -1846,6 +1903,20 @@ def _connect_mqtt(stop_event):
 MQTT_SETUP_ERROR = ""
 
 
+LOCAL_BROKERS = ("localhost", "127.0.0.1", "::1")
+
+
+def plaintext_login_warning():
+    """A warning when the MQTT login would cross the network unencrypted
+    (a username and password set, TLS off, a broker on another machine)."""
+    broker = str(CONFIG.get("MQTT_BROKER", "")).strip().lower()
+    if (CONFIG.get("MQTT_USER") and CONFIG.get("MQTT_PASS") and not CONFIG.get("MQTT_TLS")
+            and broker and broker not in LOCAL_BROKERS):
+        return ("TLS is off, so the MQTT password is sent unencrypted to the broker. "
+                "Turn on TLS in MQTT Settings if your broker supports it (usually port 8883).")
+    return ""
+
+
 def _configure_and_connect(client):
     """Set up and start the client. False if it must not connect at all."""
     global MQTT_SETUP_ERROR
@@ -1858,6 +1929,9 @@ def _configure_and_connect(client):
     password = CONFIG.get("MQTT_PASS", "")
     if user and password:
         client.username_pw_set(user, password)
+    warning = plaintext_login_warning()
+    if warning:
+        debug_log(f"MQTT: {warning}")
 
     if CONFIG.get("MQTT_TLS"):
         try:
@@ -1911,6 +1985,9 @@ def build_diagnostic_report():
            f"MQTT: {MQTT_SETUP_ERROR or ('connected' if client and client.is_connected() else 'not connected')}",
            f"Session: {os.environ.get('XDG_SESSION_TYPE') or 'unknown'}",
            ""]
+    warning = plaintext_login_warning()
+    if warning:
+        out[-1:-1] = [f"Warning: {warning}"]
 
     with UPDATE_LOCK:
         info = dict(UPDATE_INFO)
@@ -2108,6 +2185,9 @@ def show_settings_ui():
     tls_var = tk.BooleanVar(value=bool(CONFIG.get("MQTT_TLS", False)))
     tk.Checkbutton(win, text="Use TLS (port is usually 8883)",
                    variable=tls_var).grid(row=row, column=1, padx=10, pady=4, sticky="w")
+    row += 1
+    tk.Label(win, text="Without TLS, your MQTT password is sent unencrypted.",
+             fg="gray40").grid(row=row, column=1, padx=10, pady=(0, 4), sticky="w")
     row += 1
     tk.Label(win, text="CA Cert (optional)").grid(row=row, column=0, padx=15, pady=8, sticky="e")
     ca_var = tk.StringVar(value=str(CONFIG.get("MQTT_CA_CERT", "")))

@@ -490,7 +490,10 @@ Updates** item changes the same setting.
 **Start with Run Diagnostics.** It lists every visible window, the process chain
 behind it, and whether Gaming Status Agent detected it *and why not* if it didn't, then shows
 which source won and what would be published. Copy to Clipboard puts the whole
-report on your clipboard for a bug report. It contains no passwords.
+report on your clipboard for a bug report. It contains no passwords. Titles of
+windows that are known not to be games (browsers, chat, launchers) are hidden,
+and paths inside your user folder start with `%USERPROFILE%` instead of your
+user name.
 
 `gsa_debug.log` sits next to the app and rotates at 1 MB.
 
@@ -557,7 +560,7 @@ exactly like the Windows agent.
 | **PCSX2** | Asks the running emulator for the game's title over PINE, PCSX2's control socket. Native, AppImage and Flatpak builds all work. *Off by default.* See [Emulators](#emulators) for setup. |
 | **RPCS3** *(experimental)* | The same as PCSX2, over RPCS3's IPC server (`rpcs3.sock`). *Off by default.* See [Emulators](#emulators) for setup. |
 | **RetroArch** | Asks RetroArch for the loaded game over its network commands (UDP port 55355), and tidies the file name into a title. Native, AppImage, Flatpak and Steam builds all work, EmuDeck's included. Checked before Steam, so the Steam build reports the game. *Off by default.* See [Emulators](#emulators) for setup. |
-| **Custom** | Rules by process name (use `game.exe` for a Wine or Proton game) or by window title. Window-title rules need an X11 session and `wmctrl`. Wayland doesn't allow listing other apps' windows, so use process-name rules there. |
+| **Custom** | Rules by process name (use `game.exe` for a Wine or Proton game) or by window title. Window-title rules need an X11 session and `wmctrl`. Wayland doesn't allow listing other apps' windows, so use process-name rules there. Window titles are checked every 10 seconds, so a title rule can take a few seconds longer to notice a game than a process-name rule. |
 
 ### Install
 

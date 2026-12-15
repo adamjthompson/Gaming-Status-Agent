@@ -67,6 +67,11 @@ _STORE_SUFFIX_RE = re.compile(r"\s*\((?:steam|uplay(?: connect)?|ubisoft connect
                               re.IGNORECASE)
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_ICON_BYTES = 256 * 1024
+# Upper bounds for what is read from Ubisoft's cache, so a corrupt or hostile
+# file can't make the agent read or decompress something huge. Real
+# definition archives are a few hundred KB; a game's text file is far smaller.
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_LOC_BYTES = 4 * 1024 * 1024
 
 
 # --- low-level readers -------------------------------------------------------
@@ -313,19 +318,33 @@ def _archives(paths):
     return {gid: p for gid, (p, _) in best.items()}
 
 
+def _open_archive(archive):
+    """The archive as a ZipFile, or None when it is too large to be real."""
+    if os.path.getsize(archive) > MAX_ARCHIVE_BYTES:
+        return None
+    return zipfile.ZipFile(io.BytesIO(read_bytes(archive)))
+
+
 def read_definitions(paths):
     """{game id: {"archive", "achievements": {ach id: (name, description)}}}."""
     defs = {}
     for gid, archive in _archives(paths).items():
+        # Any failure skips just this game's archive: a damaged zip can raise
+        # far more than BadZipFile (unsupported compression, truncated data,
+        # an encrypted entry), and one bad file used to stop every game's
+        # definitions from loading.
         try:
-            with zipfile.ZipFile(io.BytesIO(read_bytes(archive))) as z:
+            z = _open_archive(archive)
+            if z is None:
+                continue
+            with z:
                 locs = [n for n in z.namelist() if n.lower().endswith("_loc.txt")]
                 pick = next((n for n in locs if n.lower() == "en-us_loc.txt"),
                             locs[0] if locs else None)
-                if not pick:
+                if not pick or z.getinfo(pick).file_size > MAX_LOC_BYTES:
                     continue
                 text = z.read(pick).decode("utf-8-sig", "replace")
-        except (OSError, zipfile.BadZipFile, KeyError):
+        except Exception:
             continue
         achievements = {}
         for line in text.splitlines():
@@ -342,12 +361,15 @@ def read_icon(archive, ach_id):
     """The PNG bytes for one achievement icon, or None (missing, too large, or
     not a PNG)."""
     try:
-        with zipfile.ZipFile(io.BytesIO(read_bytes(archive))) as z:
+        z = _open_archive(archive)
+        if z is None:
+            return None
+        with z:
             name = next((n for n in z.namelist() if n.lower() == f"{ach_id}.png"), None)
             if not name or z.getinfo(name).file_size > MAX_ICON_BYTES:
                 return None
             data = z.read(name)
-    except (OSError, zipfile.BadZipFile, KeyError):
+    except Exception:
         return None
     return data if data.startswith(_PNG_SIGNATURE) else None
 
