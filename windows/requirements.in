@@ -1,0 +1,4 @@
+# Inputs for requirements-release.lock: the app dependencies plus the exact
+# PyInstaller version releases are built with (bump it deliberately).
+-r requirements.txt
+pyinstaller==6.22.3
