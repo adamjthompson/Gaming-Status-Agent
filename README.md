@@ -149,7 +149,7 @@ check, and a version you've already been told about isn't announced again.
 
 | Item | What it does |
 |---|---|
-| **Version x.y.z** | Greyed out. Your version, and whether a newer one is available or it's up to date |
+| **Version x.y.z** | Grayed out. Your version, and whether a newer one is available or it's up to date |
 | **Install Update x.y.z** | *(Windows exe)* Installs the newer version. See [Installing an update](#installing-an-update) |
 | **Download Update x.y.z** | Opens the release page, where installing from the app isn't available (Linux, running from source, or a folder the agent can't write to) |
 | **Check Now** | Checks straight away, even with daily checks off, and tells you what it found |
@@ -240,7 +240,7 @@ Gaming Status Agent uses whichever source knows the game's real name, in this or
    game's own executable, so lobbies and launchers never count as playing.
    League of Legends and Teamfight Tactics share one executable; the game's
    local Live Client Data API tells them apart once a match has loaded.
-   Minecraft Java is recognised by a `javaw.exe` window titled "Minecraft",
+   Minecraft Java is recognized by a `javaw.exe` window titled "Minecraft",
    which covers the official launcher, CurseForge, Prism and MultiMC alike.
    Roblox is the player client, however it was started (Bloxstrap included);
    it reports as "Roblox" rather than the experience being played.
@@ -425,7 +425,7 @@ A switched-off platform is skipped completely — its registry and manifest scan
 never run at startup, and the poller doesn't check it each tick. Turning off
 everything you don't use makes the poll measurably cheaper.
 
-Upgrading from a version without these keys keeps the same behaviour: the `true`
+Upgrading from a version without these keys keeps the same behavior: the `true`
 defaults above cover everything that used to be detected. `ENABLE_CUSTOM` is the
 one exception — it defaults to `false` for a fresh install, but a config that
 already has `CUSTOM_GAMES` rules switches it on automatically so those keep
@@ -649,7 +649,7 @@ The result is `windows\dist\GamingStatusAgent.exe`. Copy it somewhere of its own
 `pyinstaller.exe` in Python's `Scripts` folder, which is frequently not on PATH,
 giving *"pyinstaller is not recognized as an internal or external command"*.
 Running it as a module uses the interpreter already on PATH instead. If `python`
-itself is not recognised, use `py -m PyInstaller ...` — the Windows Python
+itself is not recognized, use `py -m PyInstaller ...` — the Windows Python
 Launcher lives in `System32` and is almost always available.
 
 **In PowerShell**, quote the `--add-data` value with single quotes. The `;` is
@@ -767,5 +767,5 @@ Ubisoft game ids are the most useful contribution: if you hit an
 catalog PR.
 
 For a detection bug, attach the Run Diagnostics output taken **while the game is
-running**. Note that switching to another window to run it minimises the game,
+running**. Note that switching to another window to run it minimizes the game,
 so window sizes in the report won't reflect what Gaming Status Agent sees during play.
