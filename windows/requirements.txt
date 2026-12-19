@@ -6,6 +6,7 @@ watchdog>=4.0,<7.0
 pystray>=0.19,<1.0
 Pillow>=10.0,<12.0
 psutil>=5.9,<8.0
+websockets>=15.0,<16.0
 
 # Build only:
 # pyinstaller>=6.0

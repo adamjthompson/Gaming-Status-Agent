@@ -28,8 +28,9 @@ from PIL import Image, ImageDraw
 import psutil
 
 import gsa_ubisoft
+import gsa_server
  
-GSA_VERSION = "1.6.3"
+GSA_VERSION = "1.7.0"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -245,6 +246,19 @@ DEFAULT_CONFIG = {
     "MQTT_PASS": "",
     "MQTT_TLS": False,
     "MQTT_CA_CERT": "",
+    # How to reach Home Assistant: "mqtt" (the broker above) or "server" (a
+    # Gaming Status Server, which works away from home). One at a time: both
+    # use the same topics, and each connection's last will would overwrite the
+    # other's state.
+    "CONNECTION": "mqtt",
+    # Filled in by pairing with an invite. The token is encrypted like the
+    # MQTT password; the profile is the device name it was paired with.
+    "SERVER_URL": "",
+    "SERVER_TOKEN": "",
+    "SERVER_LABEL": "",
+    "SERVER_PROFILE": "",
+    # Optional: the server's address on the home network, tried first.
+    "SERVER_HOME_URL": "",
     "POLL_INTERVAL": 5,
     "CATALOG_URL": DEFAULT_CATALOG_URL,
     "CUSTOM_GAMES": [],
@@ -597,18 +611,18 @@ def _dpapi_call(func, data):
         return None
 
 
-def encrypt_secret(plaintext):
+def encrypt_secret(plaintext, what="MQTT password"):
     """Encrypt to a user+machine scoped blob. Falls back to plaintext if DPAPI fails."""
     if not plaintext:
         return ""
     blob = _dpapi_call(ctypes.windll.crypt32.CryptProtectData, plaintext.encode("utf-8"))
     if blob is None:
-        debug_log("DPAPI encryption unavailable; storing MQTT password as plaintext.")
+        debug_log(f"DPAPI encryption unavailable; storing the {what} as plaintext.")
         return plaintext
     return DPAPI_PREFIX + base64.b64encode(blob).decode("ascii")
 
 
-def decrypt_secret(stored):
+def decrypt_secret(stored, what="MQTT password", fix="Re-enter it in Connection Settings."):
     """Decrypt a stored secret. Plain values (first run, hand-edited) pass through."""
     if not isinstance(stored, str) or not stored.startswith(DPAPI_PREFIX):
         return stored if isinstance(stored, str) else ""
@@ -620,8 +634,7 @@ def decrypt_secret(stored):
     if plain is None:
         # DPAPI blobs are scoped to this Windows user on this machine. A config
         # copied or cloud-synced from another PC cannot be decrypted here.
-        debug_log("Could not decrypt stored MQTT password (different user or machine). "
-                  "Re-enter it in Settings.")
+        debug_log(f"Could not decrypt the stored {what} (different user or machine). {fix}")
         return ""
     try:
         return plain.decode("utf-8")
@@ -688,6 +701,14 @@ def load_config():
         merged[enable_key] = bool(raw)
     merged["MQTT_PASS"] = decrypt_secret(merged.get("MQTT_PASS", ""))
 
+    if merged.get("CONNECTION") not in ("mqtt", "server"):
+        merged["CONNECTION"] = "mqtt"
+    for key in ("SERVER_URL", "SERVER_LABEL", "SERVER_PROFILE", "SERVER_HOME_URL"):
+        if not isinstance(merged.get(key), str):
+            merged[key] = ""
+    merged["SERVER_TOKEN"] = decrypt_secret(merged.get("SERVER_TOKEN", ""), "Gaming Status Server pairing",
+                                            "Pair again with a new invite.")
+
     # Only https is fetchable here. Plain http let anyone on the network rewrite
     # the game names, and file://, ftp://, a bare path or a non-string would be
     # handed straight to urlopen; all of them silently become the default.
@@ -716,6 +737,7 @@ def save_config(config=None):
     source = CONFIG if config is None else config
     to_write = dict(source)
     to_write["MQTT_PASS"] = encrypt_secret(source.get("MQTT_PASS", ""))
+    to_write["SERVER_TOKEN"] = encrypt_secret(source.get("SERVER_TOKEN", ""), "Gaming Status Server pairing")
 
     tmp_path = CONFIG_FILE + ".tmp"
     try:
@@ -2781,7 +2803,7 @@ def plaintext_login_warning():
     if (CONFIG.get("MQTT_USER") and CONFIG.get("MQTT_PASS") and not CONFIG.get("MQTT_TLS")
             and broker and broker not in LOCAL_BROKERS):
         return ("TLS is off, so the MQTT password is sent unencrypted to the broker. "
-                "Turn on TLS in MQTT Settings if your broker supports it (usually port 8883).")
+                "Turn on TLS in Connection Settings if your broker supports it (usually port 8883).")
     return ""
 
 
@@ -2800,8 +2822,9 @@ def build_diagnostic_report():
     """A plain-text snapshot of what detection currently sees.
 
     Read-only: it never mutates EPIC_GAMES or publishes anything, so running it
-    cannot itself change the sensor. The MQTT password is never included, since
-    this report is meant to be copied and shared.
+    cannot itself change the sensor. The MQTT password and the Gaming Status
+    Server pairing are never included, since this report is meant to be copied
+    and shared.
     """
     out = []
     line = "=" * 74
@@ -2818,15 +2841,32 @@ def build_diagnostic_report():
     section("CONFIGURATION")
     out.append(f"  Device name      : {CONFIG.get('HA_DEVICE_NAME', '')}")
     out.append(f"  MQTT topic       : {get_state_topic()}")
-    out.append(f"  Broker           : {CONFIG.get('MQTT_BROKER', '')}:{CONFIG.get('MQTT_PORT', '')}")
-    out.append(f"  TLS              : {'on' if CONFIG.get('MQTT_TLS') else 'off'}")
-    warning = plaintext_login_warning()
-    if warning:
-        out.append(f"  Warning          : {warning}")
+    if using_server():
+        out.append("  Connection       : Gaming Status Server")
+        out.append(f"  Server           : {CONFIG.get('SERVER_URL') or '(not paired)'}")
+        out.append(f"  Address at home  : {CONFIG.get('SERVER_HOME_URL') or '(none)'}")
+        if CONFIG.get("SERVER_TOKEN"):
+            out.append(f"  Paired as        : {CONFIG.get('SERVER_LABEL', '')} "
+                       f"(reports as {CONFIG.get('SERVER_PROFILE', '')})")
+        server_client = client if isinstance(client, gsa_server.ServerClient) else None
+        if server_client:
+            out.append(f"  Server status    : {server_client.status}")
+            if server_client.server_version:
+                out.append(f"  Server version   : {server_client.server_version}")
+        if str(CONFIG.get("SERVER_URL", "")).startswith("http://"):
+            out.append("  Warning          : The server address isn't https, so this device's "
+                       "pairing key is sent unencrypted.")
+    else:
+        out.append("  Connection       : MQTT broker")
+        out.append(f"  Broker           : {CONFIG.get('MQTT_BROKER', '')}:{CONFIG.get('MQTT_PORT', '')}")
+        out.append(f"  TLS              : {'on' if CONFIG.get('MQTT_TLS') else 'off'}")
+        warning = plaintext_login_warning()
+        if warning:
+            out.append(f"  Warning          : {warning}")
+        out.append(f"  Username set     : {'yes' if CONFIG.get('MQTT_USER') else 'no'}")
+        out.append(f"  Password set     : {'yes' if CONFIG.get('MQTT_PASS') else 'no'}")
     if MQTT_SETUP_ERROR:
-        out.append(f"  MQTT             : {MQTT_SETUP_ERROR}")
-    out.append(f"  Username set     : {'yes' if CONFIG.get('MQTT_USER') else 'no'}")
-    out.append(f"  Password set     : {'yes' if CONFIG.get('MQTT_PASS') else 'no'}")
+        out.append(f"  Not connecting   : {MQTT_SETUP_ERROR}")
     out.append(f"  Poll interval    : {CONFIG.get('POLL_INTERVAL', '')}s")
     catalog_url = CONFIG.get("CATALOG_URL", DEFAULT_CATALOG_URL)
     out.append(f"  Catalog URL      : {catalog_url}"
@@ -2867,7 +2907,7 @@ def build_diagnostic_report():
             connected = "unknown"
     else:
         connected = "no client"
-    out.append(f"  MQTT connected   : {connected}")
+    out.append(f"  {'Server connected' if using_server() else 'MQTT connected  '} : {connected}")
 
     section("CURRENTLY PUBLISHED STATE")
     with STATE_LOCK:
@@ -3914,11 +3954,19 @@ def _rc_is_success(rc):
     return value == 0
 
 
+def using_server():
+    """Whether Home Assistant is reached through a Gaming Status Server
+    rather than the MQTT broker."""
+    return CONFIG.get("CONNECTION") == "server"
+
+
 def _on_connect(mqtt_client, userdata, *args):
     # paho 1.6 passes (flags, rc); 2.x passes (flags, reason_code, properties).
+    # The Gaming Status Server client passes them as paho 2.x does.
     rc = args[1] if len(args) >= 2 else None
     if _rc_is_success(rc):
-        debug_log(f"MQTT Connected successfully to {CONFIG.get('MQTT_BROKER')}")
+        target = CONFIG.get("SERVER_URL") if using_server() else CONFIG.get("MQTT_BROKER")
+        debug_log(f"Connected successfully to {target}")
         try:
             setup_mqtt_discovery(mqtt_client)
             setup_update_discovery(mqtt_client)
@@ -4023,9 +4071,56 @@ def rebuild_active_tables():
 MQTT_SETUP_ERROR = ""
 
 
-def _start_mqtt():
-    """Build the MQTT client and start connecting in the background."""
+def _on_server_status(text, stopped):
+    """The Gaming Status Server client stopped retrying: say so once, since
+    nothing will be reported until the user acts."""
+    if stopped:
+        notify(f"Not connected to the Gaming Status Server. {text}")
+
+
+def _start_server_client():
+    """Connect through a Gaming Status Server instead of the MQTT broker.
+
+    The client stands in for paho's (see gsa_server.py), so discovery, state,
+    the Ubisoft library and the update entity all go out exactly as before.
+    """
     global client, MQTT_SETUP_ERROR
+    MQTT_SETUP_ERROR = ""
+    client = None
+    server = CONFIG.get("SERVER_URL", "")
+    token = CONFIG.get("SERVER_TOKEN", "")
+    if not (server and token):
+        MQTT_SETUP_ERROR = ("Not paired with a Gaming Status Server. Pair with an invite in "
+                            "Connection Settings, or connect to your MQTT broker instead.")
+        debug_log(MQTT_SETUP_ERROR)
+        return
+    paired_as = CONFIG.get("SERVER_PROFILE", "")
+    if paired_as and paired_as != PROFILE_SANITIZED:
+        # The server only accepts the topics of the name it was paired with.
+        MQTT_SETUP_ERROR = (f"This device was paired as \"{paired_as}\", but its device name is now "
+                            f"\"{PROFILE_SANITIZED}\". Change the name back, or pair again with a new invite.")
+        debug_log(MQTT_SETUP_ERROR)
+        return
+
+    server_client = gsa_server.ServerClient(
+        server, token, home=CONFIG.get("SERVER_HOME_URL", ""), agent="windows",
+        version=GSA_VERSION, log=debug_log, on_status=_on_server_status)
+    server_client.on_connect = _on_connect
+    server_client.on_disconnect = _on_disconnect
+    server_client.on_publish = _on_publish
+    # The server publishes this if the connection drops, as the broker would.
+    server_client.will_set(get_state_topic(), json.dumps(_offline_payload()), qos=1, retain=True)
+    client = server_client
+    client.loop_start()
+
+
+def _start_mqtt():
+    """Build the MQTT client and start connecting in the background, or the
+    Gaming Status Server client when that's the chosen connection."""
+    global client, MQTT_SETUP_ERROR
+    if using_server():
+        _start_server_client()
+        return
     MQTT_SETUP_ERROR = ""
     client = _build_mqtt_client()
     client.on_connect = _on_connect
@@ -4257,8 +4352,9 @@ def _make_settings_window(key, title):
     return win
 
 
-def _add_entry_rows(win, fields, row=0):
-    """Lay out label/entry pairs and return their StringVars plus the next row."""
+def _add_entry_rows(win, fields, row=0, widgets=None):
+    """Lay out label/entry pairs and return their StringVars plus the next row.
+    The entries are also added to widgets, when given."""
     vars_dict = {}
     for key, label_text in fields:
         tk.Label(win, text=label_text).grid(row=row, column=0, padx=15, pady=8, sticky="e")
@@ -4268,6 +4364,8 @@ def _add_entry_rows(win, fields, row=0):
         if "PASS" in key:
             entry.config(show="*")
         entry.grid(row=row, column=1, padx=10, pady=8, sticky="w")
+        if widgets is not None:
+            widgets.append(entry)
         row += 1
     return vars_dict, row
 
@@ -4309,77 +4407,293 @@ def _close_button_only(win):
 
 
 MQTT_FIELDS = [
-    ("HA_DEVICE_NAME", "HA Device Name"),
     ("MQTT_BROKER", "MQTT Broker IP"),
     ("MQTT_PORT", "MQTT Port"),
     ("MQTT_USER", "MQTT Username"),
     ("MQTT_PASS", "MQTT Password"),
-    ("POLL_INTERVAL", "Universal Poller Rate (s)")
 ]
+SERVER_PAIRING_KEYS = ("SERVER_URL", "SERVER_TOKEN", "SERVER_LABEL", "SERVER_PROFILE")
+NOTE_COLOR = "gray40"
 
 
-def _add_mqtt_rows(win, row=0):
-    """The MQTT Settings fields, shared by the tray window and the wizard.
+def _set_state(widgets, enabled):
+    for widget in widgets:
+        try:
+            widget.config(state=tk.NORMAL if enabled else tk.DISABLED)
+        except tk.TclError:
+            pass
 
-    Returns (entry vars, TLS var, CA cert var, next row).
+
+class ConnectionForm:
+    """The Connection Settings fields, shared by the tray window and the wizard:
+    the device name, how to reach Home Assistant (an MQTT broker, or a Gaming
+    Status Server, one at a time), and the poll rate.
+
+    Nothing reaches CONFIG until apply(), except a new pairing, which is saved
+    at once: the server has already created the device, and its token can't
+    be fetched again.
     """
-    vars_dict, row = _add_entry_rows(win, MQTT_FIELDS, row)
 
-    tls_var = tk.BooleanVar(value=bool(CONFIG.get("MQTT_TLS", False)))
-    tk.Checkbutton(win, text="Use TLS (port is usually 8883)",
-                   variable=tls_var).grid(row=row, column=1, padx=10, pady=4, sticky="w")
-    row += 1
-    tk.Label(win, text="Without TLS, your MQTT password is sent unencrypted.",
-             fg="gray40").grid(row=row, column=1, padx=10, pady=(0, 4), sticky="w")
-    row += 1
+    def __init__(self, win, row=0):
+        self.win = win
+        self.mqtt_widgets = []
+        self.server_widgets = []
+        self.pairing = {key: CONFIG.get(key, "") for key in SERVER_PAIRING_KEYS}
 
-    tk.Label(win, text="CA Cert (optional)").grid(row=row, column=0, padx=15, pady=8, sticky="e")
-    ca_var = tk.StringVar(value=str(CONFIG.get("MQTT_CA_CERT", "")))
-    tk.Entry(win, textvariable=ca_var, width=32).grid(row=row, column=1, padx=10, pady=8, sticky="w")
-    row += 1
-    return vars_dict, tls_var, ca_var, row
+        self.vars, row = _add_entry_rows(win, [("HA_DEVICE_NAME", "HA Device Name")], row)
+        self.connection = tk.StringVar(value="server" if using_server() else "mqtt")
 
+        # The MQTT broker
+        tk.Radiobutton(win, text="Connect to my MQTT broker (at home)", variable=self.connection,
+                       value="mqtt", command=self.update_states).grid(
+            row=row, column=0, columnspan=2, padx=15, pady=(10, 0), sticky="w")
+        row += 1
+        mqtt_vars, row = _add_entry_rows(win, MQTT_FIELDS, row, self.mqtt_widgets)
+        self.vars.update(mqtt_vars)
+        self.tls = tk.BooleanVar(value=bool(CONFIG.get("MQTT_TLS", False)))
+        check = tk.Checkbutton(win, text="Use TLS (port is usually 8883)", variable=self.tls)
+        check.grid(row=row, column=1, padx=10, pady=4, sticky="w")
+        self.mqtt_widgets.append(check)
+        row += 1
+        tk.Label(win, text="Without TLS, your MQTT password is sent unencrypted.",
+                 fg=NOTE_COLOR).grid(row=row, column=1, padx=10, pady=(0, 4), sticky="w")
+        row += 1
+        tk.Label(win, text="CA Cert (optional)").grid(row=row, column=0, padx=15, pady=8, sticky="e")
+        self.ca = tk.StringVar(value=str(CONFIG.get("MQTT_CA_CERT", "")))
+        entry = tk.Entry(win, textvariable=self.ca, width=32)
+        entry.grid(row=row, column=1, padx=10, pady=8, sticky="w")
+        self.mqtt_widgets.append(entry)
+        row += 1
 
-def _apply_mqtt_values(vars_dict, tls_var, ca_var, parent=None):
-    """Copy the MQTT fields into CONFIG. Returns False, having said why, if the
-    device name is blank; nothing is changed in that case."""
-    # Checked before anything is written: clearing this field moved the
-    # sensor to the generic sensor.gsa_user topic and emptied Profile Name,
-    # with no indication that either had happened.
-    if not _clean_name(vars_dict["HA_DEVICE_NAME"].get()):
-        messagebox.showerror(
-            "Error",
-            "HA Device Name cannot be empty.\n\n"
-            "It becomes your Home Assistant sensor name and the MQTT topic.",
-            parent=parent)
-        return False
+        # A Gaming Status Server
+        tk.Radiobutton(win, text="Connect through a Gaming Status Server (works anywhere)",
+                       variable=self.connection, value="server", command=self.update_states).grid(
+            row=row, column=0, columnspan=2, padx=15, pady=(10, 0), sticky="w")
+        row += 1
+        self.status = tk.StringVar()
+        tk.Label(win, textvariable=self.status, justify="left", wraplength=300).grid(
+            row=row, column=1, padx=10, pady=4, sticky="w")
+        row += 1
+        buttons = tk.Frame(win)
+        buttons.grid(row=row, column=1, padx=10, pady=4, sticky="w")
+        self.pair_button = tk.Button(buttons, text="Pair with Invite...", command=self.open_pair_dialog)
+        self.pair_button.pack(side=tk.LEFT)
+        self.forget_button = tk.Button(buttons, text="Forget Pairing", command=self.forget)
+        self.forget_button.pack(side=tk.LEFT, padx=(8, 0))
+        row += 1
+        tk.Label(win, text="Address at Home (optional)").grid(row=row, column=0, padx=15, pady=8, sticky="e")
+        self.home = tk.StringVar(value=str(CONFIG.get("SERVER_HOME_URL", "")))
+        entry = tk.Entry(win, textvariable=self.home, width=32)
+        entry.grid(row=row, column=1, padx=10, pady=8, sticky="w")
+        self.server_widgets.append(entry)
+        row += 1
+        tk.Label(win, justify="left", wraplength=300, fg=NOTE_COLOR,
+                 text="Tried first, so reporting keeps working at home when the internet "
+                      "is down. Usually http://, so this device's pairing key crosses "
+                      "your home network unencrypted.").grid(
+            row=row, column=1, padx=10, pady=(0, 4), sticky="w")
+        row += 1
 
-    for key, _ in MQTT_FIELDS:
-        val = vars_dict[key].get()
-        if key == "MQTT_PORT":
-            val = _coerce_int(val, 1883, 1, 65535)
-        elif key == "POLL_INTERVAL":
-            val = _coerce_int(val, 5, 1, 3600)
-        elif key in ("HA_DEVICE_NAME", "MQTT_BROKER", "MQTT_USER"):
-            # A trailing space in the broker address fails to connect with
-            # a DNS error that gives no hint of the real cause.
-            val = _clean_name(val)
-        CONFIG[key] = val
+        poll_vars, row = _add_entry_rows(win, [("POLL_INTERVAL", "Universal Poller Rate (s)")], row)
+        self.vars.update(poll_vars)
+        self.next_row = row
+        self.refresh_status()
+        self.update_states()
 
-    CONFIG["MQTT_TLS"] = bool(tls_var.get())
-    CONFIG["MQTT_CA_CERT"] = ca_var.get().strip()
-    return True
+    # --- display ---
+
+    def paired(self):
+        return bool(self.pairing.get("SERVER_TOKEN") and self.pairing.get("SERVER_URL"))
+
+    def refresh_status(self):
+        if not self.paired():
+            self.status.set("Not paired yet. Ask the server's owner for an invite.")
+        else:
+            text = (f"Paired as \"{self.pairing.get('SERVER_LABEL')}\" with "
+                    f"{self.pairing.get('SERVER_URL')}.")
+            live = client if isinstance(client, gsa_server.ServerClient) else None
+            if live and using_server() and CONFIG.get("SERVER_TOKEN") == self.pairing.get("SERVER_TOKEN"):
+                text += f"\n{live.status}"
+            self.status.set(text)
+        self.update_states()
+
+    def update_states(self):
+        server = self.connection.get() == "server"
+        _set_state(self.mqtt_widgets, not server)
+        _set_state(self.server_widgets, server)
+        self.pair_button.config(state=tk.NORMAL if server else tk.DISABLED)
+        self.forget_button.config(state=tk.NORMAL if server and self.paired() else tk.DISABLED)
+
+    # --- pairing ---
+
+    def forget(self):
+        if not messagebox.askyesno(
+                "Gaming Status Agent",
+                "Forget this pairing?\n\nTo connect through the server again, you'll need a new "
+                "invite. Ask the server's owner to revoke this device too.", parent=self.win):
+            return
+        self.pairing = {key: "" for key in SERVER_PAIRING_KEYS}
+        self.connection.set("mqtt")
+        self.refresh_status()
+
+    def open_pair_dialog(self):
+        name = _clean_name(self.vars["HA_DEVICE_NAME"].get())
+        if not name:
+            messagebox.showerror("Error", "Enter the HA Device Name first. It becomes your Home "
+                                 "Assistant sensor.", parent=self.win)
+            return
+        profile = sanitize_topic_part(name)
+
+        dialog = tk.Toplevel(self.win)
+        dialog.title("Pair with a Gaming Status Server")
+        dialog.resizable(False, False)
+        dialog.transient(self.win.winfo_toplevel())
+        tk.Label(dialog, justify="left", wraplength=380,
+                 text="Paste the invite link you were sent. It works once.").grid(
+            row=0, column=0, columnspan=2, padx=15, pady=(14, 6), sticky="w")
+        tk.Label(dialog, text="Invite link").grid(row=1, column=0, padx=(15, 6), pady=6, sticky="e")
+        link = tk.StringVar()
+        link_entry = tk.Entry(dialog, textvariable=link, width=42)
+        link_entry.grid(row=1, column=1, padx=(0, 15), pady=6, sticky="w")
+        tk.Label(dialog, justify="left", wraplength=380, fg=NOTE_COLOR,
+                 text="Or enter the server's address above and the code here.").grid(
+            row=2, column=0, columnspan=2, padx=15, pady=(4, 0), sticky="w")
+        tk.Label(dialog, text="Code").grid(row=3, column=0, padx=(15, 6), pady=6, sticky="e")
+        code = tk.StringVar()
+        tk.Entry(dialog, textvariable=code, width=16).grid(row=3, column=1, padx=(0, 15), pady=6, sticky="w")
+        tk.Label(dialog, justify="left", wraplength=380, fg=NOTE_COLOR,
+                 text=f"This device will report as sensor.gsa_{profile}. No other computer "
+                      f"may use the same device name.").grid(
+            row=4, column=0, columnspan=2, padx=15, pady=(8, 4), sticky="w")
+        message = tk.StringVar()
+        tk.Label(dialog, textvariable=message, justify="left", wraplength=380, fg="firebrick").grid(
+            row=5, column=0, columnspan=2, padx=15, pady=4, sticky="w")
+        buttons = tk.Frame(dialog)
+        buttons.grid(row=6, column=0, columnspan=2, pady=(6, 14))
+        pair_button = tk.Button(buttons, text="Pair", width=10)
+        pair_button.pack(side=tk.LEFT, padx=6)
+        tk.Button(buttons, text="Cancel", width=10, command=dialog.destroy).pack(side=tk.LEFT, padx=6)
+
+        result = {}
+
+        def finished():
+            if not dialog.winfo_exists():
+                return
+            if "error" in result:
+                message.set(str(result["error"]))
+                pair_button.config(state=tk.NORMAL)
+                return
+            if "paired" not in result:
+                dialog.after(100, finished)
+                return
+            paired = result["paired"]
+            self.pairing = {"SERVER_URL": paired["server"], "SERVER_TOKEN": paired["token"],
+                            "SERVER_LABEL": paired["label"], "SERVER_PROFILE": paired["profile"]}
+            # Saved now: the token can't be fetched again. Which connection is
+            # used still changes only on Save & Apply.
+            CONFIG.update(self.pairing)
+            if not save_config():
+                messagebox.showerror("Error", "Paired, but the pairing couldn't be saved. See "
+                                     "gsa_debug.log for details.", parent=dialog)
+            debug_log(f"Paired with {paired['server']} as {paired['label']!r} ({paired['profile']}).")
+            self.connection.set("server")
+            self.refresh_status()
+            dialog.destroy()
+            note = "" if paired["approved"] else (
+                "\n\nThe server's owner must approve this device before it can report.")
+            messagebox.showinfo("Gaming Status Agent",
+                                f"Paired as \"{paired['label']}\". Choose Save & Apply to connect."
+                                + note, parent=self.win)
+
+        def start():
+            message.set("")
+            try:
+                server, invite_code = gsa_server.parse_invite(link.get(), code.get())
+            except gsa_server.PairingError as e:
+                message.set(str(e))
+                return
+            pair_button.config(state=tk.DISABLED)
+            message.set("Pairing...")
+
+            def worker():
+                try:
+                    result["paired"] = gsa_server.pair(server, invite_code, name, profile, "windows", GSA_VERSION)
+                except gsa_server.PairingError as e:
+                    result["error"] = e
+                except Exception as e:
+                    result["error"] = f"Pairing failed: {e}"
+
+            threading.Thread(target=worker, daemon=True).start()
+            dialog.after(100, finished)
+
+        pair_button.config(command=start)
+        _close_button_only(dialog)
+        link_entry.focus_force()
+        dialog.grab_set()
+
+    # --- saving ---
+
+    def apply(self, parent=None):
+        """Copy the fields into CONFIG. Returns False, having said why, if
+        something is missing or wrong; nothing is changed in that case."""
+        name = _clean_name(self.vars["HA_DEVICE_NAME"].get())
+        # Checked before anything is written: clearing this field moved the
+        # sensor to the generic sensor.gsa_user topic and emptied Profile Name,
+        # with no indication that either had happened.
+        if not name:
+            messagebox.showerror(
+                "Error",
+                "HA Device Name cannot be empty.\n\n"
+                "It becomes your Home Assistant sensor name and the MQTT topic.",
+                parent=parent)
+            return False
+        try:
+            home = gsa_server.normalize_server_url(self.home.get(), default_scheme="http")
+        except gsa_server.PairingError as e:
+            messagebox.showerror("Error", f"Address at Home: {e}", parent=parent)
+            return False
+        server = self.connection.get() == "server"
+        if server and not self.paired():
+            messagebox.showerror("Error", "Pair with an invite first, or connect to your MQTT "
+                                 "broker instead.", parent=parent)
+            return False
+        if server and sanitize_topic_part(name) != self.pairing.get("SERVER_PROFILE"):
+            # The server only accepts the topics this device was paired with.
+            messagebox.showerror(
+                "Error",
+                f"This device was paired as \"{self.pairing.get('SERVER_PROFILE')}\", so its "
+                f"device name can't change while it uses the server.\n\nChange the name back, "
+                f"or forget the pairing and pair again with a new invite.", parent=parent)
+            return False
+
+        CONFIG["HA_DEVICE_NAME"] = name
+        for key, _ in MQTT_FIELDS:
+            val = self.vars[key].get()
+            if key == "MQTT_PORT":
+                val = _coerce_int(val, 1883, 1, 65535)
+            elif key in ("MQTT_BROKER", "MQTT_USER"):
+                # A trailing space in the broker address fails to connect with
+                # a DNS error that gives no hint of the real cause.
+                val = _clean_name(val)
+            CONFIG[key] = val
+        CONFIG["POLL_INTERVAL"] = _coerce_int(self.vars["POLL_INTERVAL"].get(), 5, 1, 3600)
+        CONFIG["MQTT_TLS"] = bool(self.tls.get())
+        CONFIG["MQTT_CA_CERT"] = self.ca.get().strip()
+        CONFIG["CONNECTION"] = "server" if server else "mqtt"
+        CONFIG["SERVER_HOME_URL"] = home
+        CONFIG.update(self.pairing)
+        return True
 
 
 def show_settings_ui():
     if _focus_existing("settings"):
         return
 
-    settings_win = _make_settings_window("settings", "Gaming Status Agent - MQTT Settings")
-    vars_dict, tls_var, ca_var, row = _add_mqtt_rows(settings_win)
+    settings_win = _make_settings_window("settings", "Gaming Status Agent - Connection Settings")
+    form = ConnectionForm(settings_win)
 
     def save_settings():
-        if not _apply_mqtt_values(vars_dict, tls_var, ca_var, parent=settings_win):
+        if not form.apply(parent=settings_win):
             return
 
         if not save_config():
@@ -4388,9 +4702,11 @@ def show_settings_ui():
 
         OPEN_WINDOWS.pop("settings", None)
         settings_win.destroy()
+        # Stopping publishes Offline and disconnects cleanly, so switching
+        # between the broker and the server never fires a stale last will.
         restart_services()
 
-    _finish_settings_window(settings_win, row, save_settings)
+    _finish_settings_window(settings_win, form.next_row, save_settings)
 
 
 def open_settings(icon, item):
@@ -4913,7 +5229,7 @@ def detect_installed_platforms():
 
 
 def run_setup_wizard():
-    """First-run setup: MQTT Settings, then Platforms, then Gamertags.
+    """First-run setup: Connection Settings, then Platforms, then Gamertags.
 
     Blocks until closed; called before start_services() and before the Tk main
     loop starts, which wait_window() allows. Finish and Cancel both write the
@@ -4941,11 +5257,12 @@ def run_setup_wizard():
                 row=1, column=0, columnspan=2, padx=15, pady=(0, 8), sticky="w")
         return 2
 
-    # Page 1: MQTT
+    # Page 1: the connection
     row = heading(pages[0], "Step 1 of 3: Connect to Home Assistant",
-                  "Enter your MQTT broker. The device name becomes your Home "
-                  "Assistant sensor.")
-    mqtt_vars, tls_var, ca_var, _ = _add_mqtt_rows(pages[0], row)
+                  "Enter your MQTT broker, or, to report from anywhere, pair with "
+                  "a Gaming Status Server using an invite. The device name becomes "
+                  "your Home Assistant sensor.")
+    connection_form = ConnectionForm(pages[0], row)
 
     # Page 2: Platforms
     row = heading(pages[1], "Step 2 of 3: Platforms",
@@ -4984,7 +5301,7 @@ def run_setup_wizard():
                        variable=login_var).grid(
             row=row, column=0, columnspan=2, padx=15, pady=(14, 4), sticky="w")
         row += 1
-        sensor = sanitize_topic_part(mqtt_vars["HA_DEVICE_NAME"].get())
+        sensor = sanitize_topic_part(connection_form.vars["HA_DEVICE_NAME"].get())
         tk.Label(page, justify="left", wraplength=440,
                  text=f"Your sensor will be sensor.gsa_{sensor}. Gaming Status "
                       f"Agent runs in the system tray; right-click its icon to "
@@ -5027,7 +5344,7 @@ def run_setup_wizard():
 
     def go_next():
         if state["page"] == 0:
-            if not _apply_mqtt_values(mqtt_vars, tls_var, ca_var, parent=win):
+            if not connection_form.apply(parent=win):
                 return
         elif state["page"] == 1:
             _apply_platform_values(platform_vars)
@@ -5088,7 +5405,7 @@ def create_tray_menu():
     # visible= takes a callable, re-evaluated each time the menu is opened, so
     # toggling a platform updates the menu without rebuilding the tray icon.
     return pystray.Menu(
-        pystray.MenuItem("MQTT Settings", open_settings),
+        pystray.MenuItem("Connection Settings", open_settings),
         pystray.MenuItem("Platforms", open_platforms),
         pystray.MenuItem("Gamertags", open_gamertags,
                          visible=lambda item: bool(gamertag_fields())),
