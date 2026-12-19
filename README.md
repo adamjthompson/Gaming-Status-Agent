@@ -1,7 +1,8 @@
 # Gaming Status Agent
 
 A Windows system-tray app that reports what you're playing to Home Assistant
-over MQTT. It detects games from the following launchers and publishes a single sensor with the game name, the launcher, and when you started playing:
+over MQTT, or from anywhere through a
+[Gaming Status Server](https://github.com/adamjthompson/Gaming-Status-Server). It detects games from the following launchers and publishes a single sensor with the game name, the launcher, and when you started playing:
 
 - Amazon Games
 - Battle.net
@@ -71,12 +72,14 @@ python windows/gsa_tracker.py
 
 On first run a short setup wizard walks you through three pages:
 
-1. **MQTT Settings** — your broker address and login. The device name starts as
-   your Windows account name and becomes the Home Assistant sensor.
+1. **Connection Settings** — your MQTT broker's address and login, or an invite
+   to a Gaming Status Server (see
+   [Connecting from anywhere](#connecting-from-anywhere)). The device name starts
+   as your Windows account name and becomes the Home Assistant sensor.
 2. **Platforms** — launchers found on this PC are already switched on. Steam and
    Xbox are marked if found but stay off (see below).
 3. **Gamertags** — optional, one per selected platform, plus a **Start at login**
-   option that is ticked by default.
+   option that is selected by default.
 
 **Finish** writes `gsa_config.json` and puts a controller icon in your system
 tray. **Cancel** still saves the detected platforms and anything already
@@ -87,7 +90,7 @@ tray menu.
 
 | Item | What it does |
 |---|---|
-| **MQTT Settings** | Broker address, port, credentials, TLS, the device name, poll rate |
+| **Connection Settings** | The device name, how to reach Home Assistant (your MQTT broker's address, port, credentials, and TLS, or a Gaming Status Server pairing), and the poll rate |
 | **Platforms** | Which stores to track — Steam and Xbox start switched off |
 | **Gamertags** | Your gamertag per store — shown as the sensor's `Profile Name`. Lists only the platforms you're tracking. The Ubisoft one is also sent with the Ubisoft library (when **Send Ubisoft achievements and library to Home Assistant** is on), because Ubisoft Connect doesn't keep the account name on the PC |
 | **Custom Games** | Match games Gaming Status Agent doesn't detect on its own, by executable or window title. Appears once **Custom** is switched on under Platforms |
@@ -95,6 +98,46 @@ tray menu.
 | **Run Diagnostics** | Shows exactly what Gaming Status Agent currently sees and why. Start here when something looks wrong |
 | **Force Offline** | Immediately publish Offline, whatever detection thinks |
 | **Quit** | Publishes Offline, then exits |
+
+## Connecting from anywhere
+
+At home, the agent talks straight to your MQTT broker. A computer that leaves
+the house, such as a laptop, can report through a
+[Gaming Status Server](https://github.com/adamjthompson/Gaming-Status-Server)
+instead. The server is a Home Assistant app that devices reach over HTTPS,
+usually through a Cloudflare Tunnel, so it works even when your internet
+connection has no public address (CGNAT). You don't need the broker's address or
+password.
+
+1. Ask the server's owner for an invite. They create it in the server's web UI.
+2. In **Connection Settings**, select **Connect through a Gaming Status Server
+   (works anywhere)**, then choose **Pair with Invite...**.
+3. Paste the invite link, or enter the server's address and the code, and
+   choose **Pair**. An invite works once.
+4. Choose **Save & Apply**. The agent connects, and the sensor appears in Home
+   Assistant just as it does over MQTT.
+
+**One connection at a time.** The agent uses your MQTT broker or the server,
+never both. Switching keeps the same device name, so the sensor, its player in
+Gaming Status, and its history carry over. Your MQTT settings are kept, so
+switching back is a matter of selecting the other option. The agent doesn't
+switch between the two on its own.
+
+**Address at Home (optional).** If the server is on your home network, enter
+its local address too, for example `http://192.168.1.24:8765`. The agent tries
+it first and uses the public address when it can't reach it, so it keeps
+reporting through an internet outage at home. While away, it checks every few
+minutes whether it's home again. A local `http://` address isn't encrypted, so
+the agent's device key crosses your home network in the clear, as an MQTT
+password does without TLS.
+
+**Forget Pairing** removes the device key from this computer. The server's
+owner can also revoke the device at any time. Either way, you'll need a new
+invite to connect through the server again.
+
+Don't pair two computers under the same device name, and don't use a device
+name that another computer already reports under over MQTT. They would share
+one sensor and overwrite each other.
 
 ## The sensor
 
@@ -499,7 +542,8 @@ user name.
 
 | Symptom | Likely cause |
 |---|---|
-| No sensor in Home Assistant | Broker address or credentials. Diagnostics shows whether MQTT is connected |
+| No sensor in Home Assistant | Broker address or credentials. Diagnostics shows whether the agent is connected, and why not if it isn't |
+| "This device was revoked on the server" | The server's owner revoked it. Ask for a new invite and choose **Pair with Invite...** again |
 | Sensor stuck on an old game | Use Force Offline. If it recurs, send the diagnostics report |
 | A Steam or Xbox game isn't detected | Both start switched off. Turn them on under **Platforms**, or use HA's own Steam/Xbox integration |
 | An Xbox game reports an odd name | Its Store display name couldn't be resolved, so the package id was used. Add a Custom Games rule to override it |
@@ -515,7 +559,8 @@ refreshes without closing Gaming Status Agent.
 
 ## Privacy
 
-Everything stays between this PC and your broker. Gaming Status Agent makes only
+Everything stays between this PC and your broker (or the Gaming Status Server
+you paired with). Gaming Status Agent makes only
 two kinds of outbound internet request, and sends no telemetry:
 
 - fetching the Ubisoft name catalog (while Ubisoft is tracked)
@@ -525,14 +570,17 @@ two kinds of outbound internet request, and sends no telemetry:
 
 Your MQTT password is encrypted at rest with Windows DPAPI, scoped to your
 Windows account on this machine. A config file copied to another PC won't
-decrypt, and you'll be asked to re-enter it. TLS is available in MQTT Settings
-and is off by default, matching the usual home-LAN setup.
+decrypt, and you'll be asked to re-enter it. A Gaming Status Server device key
+is encrypted the same way; on another PC you'd need a new invite. TLS is
+available in Connection Settings and is off by default, matching the usual
+home-LAN setup.
 
 These files are written next to the app and contain personal data. They're
 excluded by `.gitignore`; don't commit them:
 
 ```
-gsa_config.json      broker, username, encrypted password, gamertags
+gsa_config.json      broker, username, encrypted password, server address,
+                     encrypted device key, gamertags
 gsa_debug.log        what you played and when
 gsa_diagnostics.txt  broker address, window titles, process list
 gsa_ubi_ids.json     cached game-name catalog
@@ -576,7 +624,9 @@ side by side.
 
 On first run the agent writes a default config, turns on **Start at login**, and
 opens the **MQTT Settings** and **Platforms** windows. Everything is editable
-later from the tray menu, which has the same items as the Windows agent.
+later from the tray menu, which has the same items as the Windows agent. The
+Linux agent connects over MQTT only for now; Gaming Status Server support is
+coming.
 
 Files live in `~/.config/gaming-status-agent/` (`gsa_config.json`,
 `gsa_debug.log`). If the `keyring` package and a desktop keyring are available,
