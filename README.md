@@ -774,3 +774,12 @@ so window sizes in the report won't reflect what Gaming Status Agent sees during
 
 MIT; see [LICENSE.md](LICENSE.md). The Ubisoft parsing ported from UbiSlot keeps
 its own MIT notice (see [Credits](#credits)).
+
+`GamingStatusAgent.exe` bundles [pystray](https://github.com/moses-palmer/pystray)
+for its tray icon. pystray is licensed under the
+[GNU Lesser General Public License v3.0](https://www.gnu.org/licenses/lgpl-3.0.html),
+which builds on the [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html);
+it is not covered by this project's MIT license. Its source is available from the
+link above, and you can swap in your own copy of it by building the exe yourself
+(see [Building](#building)). The Linux agent doesn't bundle pystray: pip installs
+it separately.
