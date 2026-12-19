@@ -743,8 +743,8 @@ the workflow includes it; don't remove it from a release by hand. Agents
 compare their own platform's version, so a release that only bumps the Linux
 agent doesn't prompt Windows users to update.
 
-It also attaches `GamingStatusAgent-third-party-licenses.txt`, the LGPL-3.0 and
-GPL-3.0 texts for the pystray copy inside the exe (see [License](#license)).
+It also attaches `GamingStatusAgent-third-party-licenses.txt`, the license
+notices for everything bundled inside the exe (see [License](#license)).
 
 Exes are never committed to the repository (`*.exe` is gitignored). Use
 `build.bat` for local testing; releases come from the workflow.
@@ -782,9 +782,13 @@ its own MIT notice (see [Credits](#credits)).
 for its tray icon. pystray is licensed under the
 [GNU Lesser General Public License v3.0](https://www.gnu.org/licenses/lgpl-3.0.html),
 which builds on the [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html);
-it is not covered by this project's MIT license. Both license texts ship next to the
-exe in every release as `GamingStatusAgent-third-party-licenses.txt` (kept in
-[windows/](windows/GamingStatusAgent-third-party-licenses.txt)). pystray's source
-is available from the link above, and you can swap in your own copy of it by
-building the exe yourself (see [Building](#building)). The Linux agent doesn't
-bundle pystray: pip installs it separately.
+it is not covered by this project's MIT license. pystray's source is available
+from the link above, and you can swap in your own copy of it by building the exe
+yourself (see [Building](#building)).
+
+The exe also bundles paho-mqtt, Pillow, psutil, six, watchdog, and the Python
+runtime, each under its own permissive license. Every bundled component's
+license text ships next to the exe in every release as
+`GamingStatusAgent-third-party-licenses.txt` (kept in
+[windows/](windows/GamingStatusAgent-third-party-licenses.txt)). The Linux agent
+bundles none of them: pip and your distribution install them separately.

@@ -43,6 +43,8 @@ jobs:
           # Don't leave the token in .git/config for the build steps.
           persist-credentials: false
 
+      # The exe bundles this Python, whose license is in
+      # windows/GamingStatusAgent-third-party-licenses.txt: update it on a change.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
