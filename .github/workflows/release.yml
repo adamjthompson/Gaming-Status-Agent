@@ -106,7 +106,7 @@ jobs:
       - name: Collect release files
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
-          Copy-Item windows/dist/GamingStatusAgent.exe, "gaming-status-agent-linux-$env:LINUX_VERSION.zip", versions.json release/
+          Copy-Item windows/dist/GamingStatusAgent.exe, windows/GamingStatusAgent-third-party-licenses.txt, "gaming-status-agent-linux-$env:LINUX_VERSION.zip", versions.json release/
           "WIN_VERSION=$env:WIN_VERSION`nLINUX_VERSION=$env:LINUX_VERSION" |
             Set-Content -Path release/versions.env -Encoding utf8NoBOM
 
@@ -149,7 +149,7 @@ jobs:
             }
             Set-Item -Path "env:$k" -Value $v
           }
-          $files = @("GamingStatusAgent.exe", "gaming-status-agent-linux-$env:LINUX_VERSION.zip", "versions.json")
+          $files = @("GamingStatusAgent.exe", "GamingStatusAgent-third-party-licenses.txt", "gaming-status-agent-linux-$env:LINUX_VERSION.zip", "versions.json")
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) {
             # Created from the Releases page: add the builds, keep its notes.
