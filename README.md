@@ -549,7 +549,7 @@ user name.
 | An Xbox game reports an odd name | Its Store display name couldn't be resolved, so the package id was used. Add a Custom Games rule to override it |
 | Wrong name for an emulated game | For RetroArch, PCSX2 or RPCS3, switch the emulator on under **Platforms** and in the emulator (see [Emulators](#emulators)). Otherwise add a Custom Games rule matching the window title |
 | RetroArch is running but its game isn't detected | Network Commands aren't on, RetroArch wasn't restarted after turning them on, or its port doesn't match `RETROARCH_CMD_PORT`. Diagnostics shows RetroArch's answer |
-| A game isn't detected at all | Diagnostics will show its window and process chain. If its launcher shows as `UNRECOGNISED`, open an issue with that line |
+| A game isn't detected at all | Diagnostics will show its window and process chain. If its launcher shows as `UNRECOGNIZED`, open an issue with that line |
 | Ubisoft games named `Unknown Ubisoft Game (1234)` | The catalog didn't have that id. Add a `UBISOFT_OVERRIDES` entry, and consider opening a PR against the catalog |
 
 Newly installed games are picked up on restart. **Save & Apply** in Settings
