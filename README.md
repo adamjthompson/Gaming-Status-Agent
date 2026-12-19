@@ -117,6 +117,11 @@ password.
 4. Choose **Save & Apply**. The agent connects, and the sensor appears in Home
    Assistant just as it does over MQTT.
 
+The Linux agent has the same **Connection Settings** window. Without a tray, pair
+from the command line instead (see [Linux](#connecting-through-a-gaming-status-server)).
+On a Steam Deck, the [Gaming Status plugin](https://github.com/adamjthompson/Gaming-Status-Decky)
+pairs from its panel.
+
 **One connection at a time.** The agent uses your MQTT broker or the server,
 never both. Switching keeps the same device name, so the sensor, its player in
 Gaming Status, and its history carry over. Your MQTT settings are kept, so
@@ -230,7 +235,7 @@ in progress meanwhile.
 
 ### Installing updates automatically
 
-Tick **Updates → Automatically Install Updates** (or set
+Select **Updates → Automatically Install Updates** (or set
 [`AUTO_INSTALL_UPDATES`](#auto_install_updates) to `true`), and a new version is
 installed as soon as the daily check finds it, the same way as an install from
 Home Assistant: it waits until no game is being tracked, then updates and
@@ -623,10 +628,8 @@ Use a clone of this repository, or the `gaming-status-agent-linux` zip from the
 side by side.
 
 On first run the agent writes a default config, turns on **Start at login**, and
-opens the **MQTT Settings** and **Platforms** windows. Everything is editable
-later from the tray menu, which has the same items as the Windows agent. The
-Linux agent connects over MQTT only for now; Gaming Status Server support is
-coming.
+opens the **Connection Settings** and **Platforms** windows. Everything is
+editable later from the tray menu, which has the same items as the Windows agent.
 
 Files live in `~/.config/gaming-status-agent/` (`gsa_config.json`,
 `gsa_debug.log`). If the `keyring` package and a desktop keyring are available,
@@ -637,6 +640,38 @@ At login the agent can start before KWallet or GNOME Keyring is ready. When
 that happens it keeps running and detecting games, checks the keyring again
 every 10 seconds, and connects to MQTT once it can read the password. Home
 Assistant shows the current game as soon as it connects.
+
+### Connecting through a Gaming Status Server
+
+The Linux agent can report through a Gaming Status Server too (see
+[Connecting from anywhere](#connecting-from-anywhere)). It needs the
+`websockets` package, version 14 or later, which `requirements-linux.txt`
+installs. If you're updating from an older version, install it once:
+
+```
+python3 -m pip install --user "websockets>=14"
+```
+
+Without it, MQTT keeps working, and **Connection Settings** and **Run
+Diagnostics** say what's missing.
+
+With the tray, pair in **Connection Settings**. Without one, pair from the
+command line with the invite link, then restart the agent:
+
+```
+python3 linux/gsa_linux.py --pair https://gaming.example.com/pair/ABCD-1234
+systemctl --user restart gaming-status-agent
+```
+
+Or give the server's address and the code separately:
+`--pair https://gaming.example.com --code ABCD-1234`. Pairing uses the device
+name in the config file, and switches `CONNECTION` to `server`. To go back to
+MQTT, set `CONNECTION` to `mqtt`. To use an address at home as well, set
+`SERVER_HOME_URL`.
+
+The device key is kept in the config file, which only your user can read, not
+in the keyring. That way a keyring that isn't ready at login can't hold up the
+connection. The server's owner can revoke the key at any time.
 
 ### Running without a tray icon
 
