@@ -6,6 +6,10 @@
 # Regenerate after changing requirements.txt or PyInstaller (needs uv):
 #   uv pip compile requirements.in --python-platform windows \
 #     --python-version 3.12 --generate-hashes --no-header -o requirements-release.lock
+#
+# When a package bundled in the exe (paho-mqtt, pillow, psutil, pystray, six,
+# watchdog) is added, removed, or changes version, update its notice in
+# GamingStatusAgent-third-party-licenses.txt from the new wheel's license files.
 
 altgraph==0.17.5 \
     --hash=sha256:c87b395dd12fabde9c99573a9749d67da8d29ef9de0125c7f536699b4a9bc9e7 \

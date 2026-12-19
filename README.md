@@ -64,7 +64,7 @@ python windows/gsa_tracker.py
 
 | Folder | Contents |
 |---|---|
-| `windows/` | The Windows agent (`gsa_tracker.py`), its build script and requirements |
+| `windows/` | The Windows agent (`gsa_tracker.py`), its build script, requirements, and the third-party license texts released with the exe |
 | `linux/` | The Linux agent (`gsa_linux.py`), requirements, systemd service and desktop entry |
 | `assets/` | `gsa_icon.ico`, used by both agents |
 | `catalog.json` | Ubisoft game names. Stays at the root: released exes download it from there |
@@ -743,6 +743,9 @@ the workflow includes it; don't remove it from a release by hand. Agents
 compare their own platform's version, so a release that only bumps the Linux
 agent doesn't prompt Windows users to update.
 
+It also attaches `GamingStatusAgent-third-party-licenses.txt`, the license
+notices for everything bundled inside the exe (see [License](#license)).
+
 Exes are never committed to the repository (`*.exe` is gitignored). Use
 `build.bat` for local testing; releases come from the workflow.
 
@@ -769,3 +772,23 @@ catalog PR.
 For a detection bug, attach the Run Diagnostics output taken **while the game is
 running**. Note that switching to another window to run it minimizes the game,
 so window sizes in the report won't reflect what Gaming Status Agent sees during play.
+
+## License
+
+MIT; see [LICENSE.md](LICENSE.md). The Ubisoft parsing ported from UbiSlot keeps
+its own MIT notice (see [Credits](#credits)).
+
+`GamingStatusAgent.exe` bundles [pystray](https://github.com/moses-palmer/pystray)
+for its tray icon. pystray is licensed under the
+[GNU Lesser General Public License v3.0](https://www.gnu.org/licenses/lgpl-3.0.html),
+which builds on the [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html);
+it is not covered by this project's MIT license. pystray's source is available
+from the link above, and you can swap in your own copy of it by building the exe
+yourself (see [Building](#building)).
+
+The exe also bundles paho-mqtt, Pillow, psutil, six, watchdog, and the Python
+runtime, each under its own permissive license. Every bundled component's
+license text ships next to the exe in every release as
+`GamingStatusAgent-third-party-licenses.txt` (kept in
+[windows/](windows/GamingStatusAgent-third-party-licenses.txt)). The Linux agent
+bundles none of them: pip and your distribution install them separately.

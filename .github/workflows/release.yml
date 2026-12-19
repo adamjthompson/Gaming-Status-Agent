@@ -43,6 +43,8 @@ jobs:
           # Don't leave the token in .git/config for the build steps.
           persist-credentials: false
 
+      # The exe bundles this Python, whose license is in
+      # windows/GamingStatusAgent-third-party-licenses.txt: update it on a change.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -100,13 +102,13 @@ jobs:
       - name: Package Linux agent
         run: |
           New-Item -ItemType Directory -Force staging/gaming-status-agent | Out-Null
-          Copy-Item -Recurse linux, assets, README.md staging/gaming-status-agent/
+          Copy-Item -Recurse linux, assets, README.md, LICENSE.md staging/gaming-status-agent/
           Compress-Archive -Path staging/gaming-status-agent -DestinationPath "gaming-status-agent-linux-$env:LINUX_VERSION.zip"
 
       - name: Collect release files
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
-          Copy-Item windows/dist/GamingStatusAgent.exe, "gaming-status-agent-linux-$env:LINUX_VERSION.zip", versions.json release/
+          Copy-Item windows/dist/GamingStatusAgent.exe, windows/GamingStatusAgent-third-party-licenses.txt, "gaming-status-agent-linux-$env:LINUX_VERSION.zip", versions.json release/
           "WIN_VERSION=$env:WIN_VERSION`nLINUX_VERSION=$env:LINUX_VERSION" |
             Set-Content -Path release/versions.env -Encoding utf8NoBOM
 
@@ -149,7 +151,7 @@ jobs:
             }
             Set-Item -Path "env:$k" -Value $v
           }
-          $files = @("GamingStatusAgent.exe", "gaming-status-agent-linux-$env:LINUX_VERSION.zip", "versions.json")
+          $files = @("GamingStatusAgent.exe", "GamingStatusAgent-third-party-licenses.txt", "gaming-status-agent-linux-$env:LINUX_VERSION.zip", "versions.json")
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) {
             # Created from the Releases page: add the builds, keep its notes.
