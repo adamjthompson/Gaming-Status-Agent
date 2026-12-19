@@ -100,7 +100,7 @@ jobs:
       - name: Package Linux agent
         run: |
           New-Item -ItemType Directory -Force staging/gaming-status-agent | Out-Null
-          Copy-Item -Recurse linux, assets, README.md staging/gaming-status-agent/
+          Copy-Item -Recurse linux, assets, README.md, LICENSE.md staging/gaming-status-agent/
           Compress-Archive -Path staging/gaming-status-agent -DestinationPath "gaming-status-agent-linux-$env:LINUX_VERSION.zip"
 
       - name: Collect release files

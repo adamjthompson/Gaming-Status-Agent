@@ -769,3 +769,8 @@ catalog PR.
 For a detection bug, attach the Run Diagnostics output taken **while the game is
 running**. Note that switching to another window to run it minimizes the game,
 so window sizes in the report won't reflect what Gaming Status Agent sees during play.
+
+## License
+
+MIT; see [LICENSE.md](LICENSE.md). The Ubisoft parsing ported from UbiSlot keeps
+its own MIT notice (see [Credits](#credits)).
