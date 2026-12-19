@@ -49,6 +49,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check the shared server client
+        run: |
+          # The Windows exe and the Linux agent (and through it the Steam Deck
+          # plugin) each ship a copy of gsa_server.py. They must not drift.
+          if ((Get-FileHash windows/gsa_server.py).Hash -ne (Get-FileHash linux/gsa_server.py).Hash) {
+            Write-Error "windows/gsa_server.py and linux/gsa_server.py differ. Copy one over the other."
+            exit 1
+          }
+
       - name: Read app versions
         run: |
           $win = (Select-String -Path windows/gsa_tracker.py -Pattern '^GSA_VERSION = "(.+)"').Matches[0].Groups[1].Value

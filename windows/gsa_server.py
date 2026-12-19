@@ -8,19 +8,43 @@ The rest of the agent doesn't need to know which one it has.
 
 The protocol is described in PROTOCOL.md at
 https://github.com/adamjthompson/Gaming-Status-Server. Nothing here is
-Windows-only, so the Linux agent can use this module as it is.
+Windows-only: linux/gsa_server.py is an identical copy for the Linux agent and
+the Steam Deck plugin. Change both together (the release checks they match).
 """
 
 import base64
 import json
+import os
+import ssl
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
-from websockets.sync.client import connect
+# The Windows exe always includes websockets. On Linux it's installed
+# separately, so the agent must still start without it: only the server
+# connection needs it, and it says what to install (see WEBSOCKETS_ERROR).
+WEBSOCKETS_MIN = (14, 0)  # keep-alive pings in the sync client, InvalidStatus
+try:
+    import websockets
+    from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
+    from websockets.sync.client import connect
+    _found = tuple(int(part) for part in websockets.__version__.split(".")[:2] if part.isdigit())
+    WEBSOCKETS_ERROR = "" if _found >= WEBSOCKETS_MIN else (
+        f"websockets {websockets.__version__} is too old; version 14 or later is needed.")
+except ImportError as e:
+    connect = None
+    WEBSOCKETS_ERROR = f"the websockets package isn't installed ({e})."
+
+    class WebSocketException(Exception):
+        pass
+
+    class ConnectionClosed(WebSocketException):
+        pass
+
+    class InvalidStatus(WebSocketException):
+        pass
 
 PROTOCOL_VERSION = 1
 
@@ -52,6 +76,34 @@ _STOP_ERRORS = {"unauthorized", "unsupported_protocol", "forbidden", "bad_reques
 
 class PairingError(Exception):
     """Why pairing failed, in words to show the user."""
+
+
+# Where Linux distributions keep the trusted certificates. Python normally
+# finds them itself, but one built elsewhere and shipped with an app (Decky
+# Loader's, on a Steam Deck) can look in a folder that doesn't exist there.
+_CA_BUNDLES = (
+    "/etc/ssl/certs/ca-certificates.crt",   # Debian, Ubuntu, Arch, SteamOS
+    "/etc/pki/tls/certs/ca-bundle.crt",     # Fedora, RHEL
+    "/etc/ssl/ca-bundle.pem",               # openSUSE
+    "/etc/ssl/cert.pem",                    # Alpine, macOS
+)
+_SSL_CONTEXT = []
+
+
+def ssl_context():
+    """A TLS context that verifies servers against the system's certificates."""
+    if not _SSL_CONTEXT:
+        context = ssl.create_default_context()
+        if not context.cert_store_stats().get("x509_ca"):
+            for bundle in _CA_BUNDLES:
+                if os.path.isfile(bundle):
+                    try:
+                        context.load_verify_locations(cafile=bundle)
+                        break
+                    except (OSError, ssl.SSLError):
+                        continue
+        _SSL_CONTEXT.append(context)
+    return _SSL_CONTEXT[0]
 
 
 # --- addresses and pairing --------------------------------------------------
@@ -112,7 +164,7 @@ def pair(server, code, device_name, profile, agent, version, timeout=15):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=ssl_context()) as response:
             reply = json.loads(response.read(65536))
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -357,8 +409,12 @@ class ServerClient:
 
     def _handshake(self, server, timeout):
         """Connect and say hello. Returns (connection, welcome)."""
-        ws = connect(_ws_url(server), open_timeout=timeout, ping_interval=30, ping_timeout=30,
+        if WEBSOCKETS_ERROR:
+            raise _Stop(f"Can't connect to the server: {WEBSOCKETS_ERROR}")
+        url = _ws_url(server)
+        ws = connect(url, open_timeout=timeout, ping_interval=30, ping_timeout=30,
                      close_timeout=5, max_size=MAX_MESSAGE,
+                     ssl=ssl_context() if url.startswith("wss://") else None,
                      user_agent_header=f"Gaming-Status-Agent/{self._version}")
         try:
             hello = {"type": "hello", "protocol": PROTOCOL_VERSION, "token": self._token,
@@ -482,7 +538,8 @@ class ServerClient:
 
     def _home_answers(self):
         try:
-            with urllib.request.urlopen(self._home + "/healthz", timeout=HOME_TIMEOUT) as response:
+            with urllib.request.urlopen(self._home + "/healthz", timeout=HOME_TIMEOUT,
+                                        context=ssl_context()) as response:
                 return response.status == 200
         except Exception:
             return False

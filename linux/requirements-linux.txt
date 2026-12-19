@@ -4,6 +4,8 @@
 
 paho-mqtt>=2.0,<3.0
 psutil>=5.9,<8.0
+# Only for connecting through a Gaming Status Server; MQTT works without it.
+websockets>=14.0,<16.0
 pystray>=0.19,<1.0
 Pillow>=10.0,<12.0
 # Optional: stores the MQTT password in the desktop keyring instead of the config file.
