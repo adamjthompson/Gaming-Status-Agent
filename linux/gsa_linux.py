@@ -40,7 +40,7 @@ import psutil
 
 import gsa_server
 
-GSA_VERSION = "1.4.1"
+GSA_VERSION = "1.4.2"
 
 # --- GLOBALS & PATHS ---
 client = None
