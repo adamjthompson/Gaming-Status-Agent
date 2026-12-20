@@ -30,7 +30,7 @@ import psutil
 import gsa_ubisoft
 import gsa_server
  
-GSA_VERSION = "1.7.0"
+GSA_VERSION = "1.7.1"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -1606,7 +1606,7 @@ def publish_global_state(status, game_title, launcher_name, wait=False):
             "Ubisoft Topic": ubisoft_topic_field()
         }
 
-    debug_log(f"Attempting to publish via MQTT: {game_title} on {launcher_name}")
+    debug_log(f"Attempting to publish via {link_name()}: {game_title} on {launcher_name}")
     _publish_payload(payload, wait=wait)
 
 
@@ -1620,7 +1620,7 @@ def _publish_raw(topic, data):
         info = mqtt_client.publish(topic, data, qos=1, retain=True)
         return info.rc == mqtt.MQTT_ERR_SUCCESS
     except Exception as e:
-        debug_log(f"MQTT publish to {topic} failed: {e}")
+        debug_log(f"{link_name()} publish to {topic} failed: {e}")
         _rebuild_mqtt_if_wakeup_broken(mqtt_client, e)
         return False
 
@@ -1651,31 +1651,31 @@ def _publish_payload(payload, wait=False):
         # link is down, which leaves Home Assistant showing a stale game.
         info = mqtt_client.publish(get_state_topic(), json.dumps(payload), qos=1, retain=True)
     except Exception as e:
-        debug_log(f"MQTT publish failed: {e}")
+        debug_log(f"{link_name()} publish failed: {e}")
         _rebuild_mqtt_if_wakeup_broken(mqtt_client, e)
         return
     # publish() only queues the message. A non-zero rc means it was not even
     # handed to the network (usually no connection yet); _on_connect republishes
     # the current state once connected. Delivery is logged by _on_publish.
     if info.rc != mqtt.MQTT_ERR_SUCCESS:
-        debug_log(f"MQTT publish not sent yet ({mqtt.error_string(info.rc)}); "
+        debug_log(f"{link_name()} publish not sent yet ({mqtt.error_string(info.rc)}); "
                   "the current state is re-sent on reconnect.")
         return
     if not wait:
-        debug_log(f"MQTT publish queued (message {info.mid}).")
+        debug_log(f"{link_name()} publish queued (message {info.mid}).")
         return
     try:
         info.wait_for_publish(timeout=2)
     except Exception as e:
-        debug_log(f"MQTT publish failed while waiting: {e}")
+        debug_log(f"{link_name()} publish failed while waiting: {e}")
         return
     if not info.is_published():
-        debug_log("MQTT publish not confirmed by the broker within 2s.")
+        debug_log(f"{link_name()} publish not confirmed within 2s.")
 
 
 def _on_publish(mqtt_client, userdata, mid, *args):
     # paho 1.6 passes (mid); 2.x adds (reason_code, properties).
-    debug_log(f"MQTT publish delivered (message {mid}).")
+    debug_log(f"{link_name()} publish delivered (message {mid}).")
 
 
 def epic_sandbox_id(launcher, game_title):
@@ -2085,6 +2085,8 @@ class UbisoftReporter(threading.Thread):
         # Icons first, so Home Assistant has them by the time the unlock
         # they belong to arrives.
         sent = self.sent.setdefault(self.base, set())
+        # All icons sent so far, including in earlier runs.
+        UBISOFT_ACH_INFO["icons_sent"] = len(sent)
         new_icons = 0
         # Grouped by archive so each one is read at most once per scan; an
         # archive missing every icon still wanted isn't read again until it
@@ -2102,6 +2104,7 @@ class UbisoftReporter(threading.Thread):
                 if _publish_raw(f"{self.base}/icon/{game_id}/{ach_id}", data):
                     sent.add(f"{game_id}/{ach_id}")
                     new_icons += 1
+                    UBISOFT_ACH_INFO["icons_sent"] = len(sent)
         if new_icons:
             _save_sent_icons(self.sent)
             UBISOFT_ACH_INFO["icons_sent"] = len(sent)
@@ -3960,13 +3963,27 @@ def using_server():
     return CONFIG.get("CONNECTION") == "server"
 
 
+def link_name():
+    """What the agent reports through, for log messages."""
+    return "Gaming Status Server" if using_server() else "MQTT"
+
+
+def _connected_address(mqtt_client):
+    """The address the agent is connected to: for a Gaming Status Server,
+    the address at home or the public one, whichever answered."""
+    if not using_server():
+        return CONFIG.get("MQTT_BROKER")
+    if getattr(mqtt_client, "address", "") == "home" and CONFIG.get("SERVER_HOME_URL"):
+        return f"{CONFIG.get('SERVER_HOME_URL')} (address at home)"
+    return CONFIG.get("SERVER_URL")
+
+
 def _on_connect(mqtt_client, userdata, *args):
     # paho 1.6 passes (flags, rc); 2.x passes (flags, reason_code, properties).
     # The Gaming Status Server client passes them as paho 2.x does.
     rc = args[1] if len(args) >= 2 else None
     if _rc_is_success(rc):
-        target = CONFIG.get("SERVER_URL") if using_server() else CONFIG.get("MQTT_BROKER")
-        debug_log(f"Connected successfully to {target}")
+        debug_log(f"Connected successfully to {_connected_address(mqtt_client)}")
         try:
             setup_mqtt_discovery(mqtt_client)
             setup_update_discovery(mqtt_client)
@@ -3978,14 +3995,16 @@ def _on_connect(mqtt_client, userdata, *args):
             debug_log(f"Post-connect publish failed: {e}")
             _rebuild_mqtt_if_wakeup_broken(mqtt_client, e)
     else:
-        debug_log(f"MQTT connection refused (check credentials/TLS): {rc}")
+        debug_log(f"{link_name()} connection refused: {rc}"
+                  + ("" if using_server() else " (check credentials/TLS)"))
 
 
 def _on_disconnect(mqtt_client, userdata, *args):
     # paho 1.6 passes (rc); 2.x passes (disconnect_flags, reason_code, properties),
     # so the reason code sits at a different index in each.
     rc = args[1] if len(args) >= 2 else (args[0] if args else None)
-    if not _rc_is_success(rc):
+    # The Gaming Status Server client logs its own disconnects, with the reason.
+    if not _rc_is_success(rc) and not using_server():
         debug_log(f"MQTT connection lost ({rc}); paho will retry automatically.")
 
 
@@ -4023,7 +4042,7 @@ def stop_services():
             publish_global_state("idle", "Offline", "None", wait=True)
             _drop_mqtt_client(client)
         except Exception as e:
-            debug_log(f"Error during MQTT shutdown: {e}")
+            debug_log(f"Error during {link_name()} shutdown: {e}")
         client = None
 
 
