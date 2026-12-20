@@ -30,7 +30,7 @@ import psutil
 import gsa_ubisoft
 import gsa_server
  
-GSA_VERSION = "1.7.1"
+GSA_VERSION = "1.7.2"
 
 # --- GLOBALS & PATHS ---
 client = None

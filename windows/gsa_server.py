@@ -53,6 +53,19 @@ MQTT_ERR_SUCCESS = 0
 MQTT_ERR_NO_CONN = 4
 MQTT_ERR_CONN_LOST = 7
 
+# Ubisoft achievement icons are sent in bursts of hundreds or thousands. The
+# Server relays a device's messages in order and slows a device down once it
+# sends faster than its limits, so a game starting mid-burst would wait behind
+# the icons still in line. Icons are therefore sent only while nothing else is
+# waiting to go, and paced a little under the Server's limits (from its
+# welcome; these are the Server's defaults, for one that doesn't say), so the
+# Server never has to slow this device down.
+BULK_TOPIC_MARKER = "/ubisoft/icon/"
+DEFAULT_LIMITS = {"messages_per_second": 20, "message_burst": 500,
+                  "bytes_per_second": 512 * 1024, "byte_burst": 16 * 1024 * 1024}
+PACE_SHARE = 0.9    # of the Server's rates
+BURST_SHARE = 0.8   # of its burst allowances
+
 # The address at home is tried first and given little time, so being away
 # from home costs a few seconds, not a long wait, before the public address.
 HOME_TIMEOUT = 3
@@ -248,6 +261,49 @@ class _RetryLater(Exception):
         self.wait = wait
 
 
+class _Pacer:
+    """The Server's per-device limits, mirrored: token buckets for messages
+    and bytes. Every message takes from them; only icons wait for them."""
+
+    def __init__(self, now):
+        self._last = now
+        self.set_limits(DEFAULT_LIMITS)
+        self._tokens = list(self._bursts)
+
+    def set_limits(self, limits):
+        def number(key):
+            try:
+                value = float(limits.get(key))
+            except (AttributeError, TypeError, ValueError):
+                value = 0.0
+            return value if value > 0 else float(DEFAULT_LIMITS[key])
+        self._rates = (number("messages_per_second") * PACE_SHARE,
+                       number("bytes_per_second") * PACE_SHARE)
+        self._bursts = (number("message_burst") * BURST_SHARE,
+                        number("byte_burst") * BURST_SHARE)
+        if hasattr(self, "_tokens"):
+            self._tokens = [min(t, b) for t, b in zip(self._tokens, self._bursts)]
+
+    def _refill(self, now):
+        elapsed = max(0.0, now - self._last)
+        self._last = now
+        self._tokens = [min(b, t + elapsed * r)
+                        for t, b, r in zip(self._tokens, self._bursts, self._rates)]
+
+    def wait_for(self, size, now):
+        """Seconds until a message of size bytes fits (0 if it does now)."""
+        self._refill(now)
+        wait = 0.0
+        for tokens, cost, rate in zip(self._tokens, (1, size), self._rates):
+            if tokens < cost:
+                wait = max(wait, (cost - tokens) / rate)
+        return wait
+
+    def take(self, size, now):
+        self._refill(now)
+        self._tokens = [t - cost for t, cost in zip(self._tokens, (1, size))]
+
+
 def _payload_frame(payload):
     if payload is None:
         data = b""
@@ -295,6 +351,11 @@ class ServerClient:
         self._callbacks = {}
         self._lock = threading.Lock()
         self._send_lock = threading.Lock()
+        # Icons wait while any other message is waiting to go (see
+        # BULK_TOPIC_MARKER); _urgent counts those.
+        self._turns = threading.Condition()
+        self._urgent = 0
+        self._pacer = _Pacer(time.monotonic())
         self._ws = None
         self._pending = {}
         self._next_id = 1
@@ -342,6 +403,8 @@ class ServerClient:
         """Say goodbye, so the server doesn't publish the will, and stop."""
         self._bye = True
         self._stop.set()
+        with self._turns:
+            self._turns.notify_all()
         ws = self._ws
         if ws is not None:
             try:
@@ -360,26 +423,58 @@ class ServerClient:
     # paho's publish and subscribe ---------------------------------------------
 
     def publish(self, topic, payload=None, qos=0, retain=False):
-        with self._lock:
-            mid = self._next_id
-            self._next_id += 1
-            ws = self._ws
-            if ws is None:
-                return MessageInfo(mid, MQTT_ERR_NO_CONN)
-            info = MessageInfo(mid)
-            self._pending[mid] = info
-        frame = {"type": "publish", "id": mid, "topic": topic, "retain": bool(retain),
-                 "qos": 1 if qos else 0, **_payload_frame(payload)}
+        body = _payload_frame(payload)
+        size = len(body["payload"]) + len(str(topic)) + 100
+        bulk = BULK_TOPIC_MARKER in str(topic)
+        stopping = False
+        holds_turn = False      # True while this message holds icons back
+        if self._ws is not None:
+            stopping = not self._wait_turn(size, bulk)
+            holds_turn = not bulk
         try:
-            with self._send_lock:
-                ws.send(json.dumps(frame))
-        except Exception as e:
-            self._log(f"Gaming Status Server: send failed: {_describe(e)}")
             with self._lock:
-                self._pending.pop(mid, None)
-            info.rc = MQTT_ERR_CONN_LOST
-            info._finish(False)
-        return info
+                mid = self._next_id
+                self._next_id += 1
+                ws = None if stopping else self._ws
+                if ws is None:
+                    return MessageInfo(mid, MQTT_ERR_NO_CONN)
+                info = MessageInfo(mid)
+                self._pending[mid] = info
+            frame = {"type": "publish", "id": mid, "topic": topic, "retain": bool(retain),
+                     "qos": 1 if qos else 0, **body}
+            try:
+                with self._send_lock:
+                    ws.send(json.dumps(frame))
+            except Exception as e:
+                self._log(f"Gaming Status Server: send failed: {_describe(e)}")
+                with self._lock:
+                    self._pending.pop(mid, None)
+                info.rc = MQTT_ERR_CONN_LOST
+                info._finish(False)
+            return info
+        finally:
+            if holds_turn:
+                with self._turns:
+                    self._urgent -= 1
+                    self._turns.notify_all()
+
+    def _wait_turn(self, size, bulk):
+        """Count a message against the Server's limits. Anything but an icon
+        goes at once (and holds icons back until it's sent); an icon waits
+        until nothing else is waiting and the limits allow it. False if the
+        client is stopping."""
+        with self._turns:
+            if not bulk:
+                self._urgent += 1
+                self._pacer.take(size, time.monotonic())
+                return True
+            while not self._stop.is_set():
+                wait = 0.25 if self._urgent else self._pacer.wait_for(size, time.monotonic())
+                if wait <= 0:
+                    self._pacer.take(size, time.monotonic())
+                    return True
+                self._turns.wait(min(wait, 1.0))
+            return False
 
     def subscribe(self, topic, qos=1):
         with self._lock:
@@ -459,6 +554,8 @@ class ServerClient:
         self.address = which
         self.server_version = str((welcome.get("server") or {}).get("version") or "")
         self.device_label = str((welcome.get("device") or {}).get("label") or "")
+        with self._turns:
+            self._pacer.set_limits(welcome.get("limits") or {})
         where = self._home if which == "home" else self._server
         self._set_status(f"Connected to {where}" + (" (address at home)" if which == "home" else ""))
         if self.on_connect:
