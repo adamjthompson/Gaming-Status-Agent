@@ -9,6 +9,8 @@ Detects:
   - Steam games, native and Proton (Steam's reaper names the AppId)
   - Heroic games, reported as Epic, GOG or Amazon Games
   - Lutris games (the game name Lutris hands to the launched process)
+  - PCSX2 and RPCS3 games, asked over each emulator's PINE socket
+  - RetroArch games, asked over its network commands
   - Custom rules, by process name or (X11 only) window title
 
     python3 gsa_linux.py              tray icon and settings windows
