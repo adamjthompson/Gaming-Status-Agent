@@ -39,7 +39,7 @@ A separate Linux version covers the following (see [Linux](#linux)):
 - Windows, or Linux for `linux/gsa_linux.py` (see [Linux](#linux))
 - A Home Assistant instance with the [MQTT integration](https://www.home-assistant.io/integrations/mqtt/)
   set up and a broker it can reach (Mosquitto is the usual choice)
-- Python 3.8+ if running from source
+- Python 3.9+ if running from source
  
 ## Install
 
@@ -66,7 +66,7 @@ python windows/gsa_tracker.py
 | Folder | Contents |
 |---|---|
 | `windows/` | The Windows agent (`gsa_tracker.py`), its build script, requirements, and the third-party license texts released with the exe |
-| `linux/` | The Linux agent (`gsa_linux.py`), requirements, systemd service and desktop entry |
+| `linux/` | The Linux agent (`gsa_linux.py`), requirements, systemd service, and desktop entry |
 | `assets/` | `gsa_icon.ico`, used by both agents |
 | `catalog.json` | Ubisoft game names. Stays at the root: released exes download it from there |
 
@@ -78,8 +78,8 @@ On first run a short setup wizard walks you through three pages:
    as your Windows account name and becomes the Home Assistant sensor.
 2. **Platforms** — launchers found on this PC are already switched on. Steam and
    Xbox are marked if found but stay off (see below).
-3. **Gamertags** — optional, one per selected platform, plus a **Start at login**
-   option that is selected by default.
+3. **Gamertags** — optional, one per selected platform, plus a **Start Gaming
+   Status Agent at login** option that is selected by default.
 
 **Finish** writes `gsa_config.json` and puts a controller icon in your system
 tray. **Cancel** still saves the detected platforms and anything already
@@ -94,6 +94,7 @@ tray menu.
 | **Platforms** | Which stores to track — Steam and Xbox start switched off |
 | **Gamertags** | Your gamertag per store — shown as the sensor's `Profile Name`. Lists only the platforms you're tracking. The Ubisoft one is also sent with the Ubisoft library (when **Send Ubisoft achievements and library to Home Assistant** is on), because Ubisoft Connect doesn't keep the account name on the PC |
 | **Custom Games** | Match games Gaming Status Agent doesn't detect on its own, by executable or window title. Appears once **Custom** is switched on under Platforms |
+| **Start Gaming Status Agent at Login** | Starts the agent when you sign in. On by default |
 | **Updates** | Your version, update settings, and installing a new version. See [The Updates menu](#the-updates-menu) |
 | **Run Diagnostics** | Shows exactly what Gaming Status Agent currently sees and why. Start here when something looks wrong |
 | **Force Offline** | Immediately publish Offline, whatever detection thinks |
@@ -116,6 +117,11 @@ password.
    choose **Pair**. An invite works once.
 4. Choose **Save & Apply**. The agent connects, and the sensor appears in Home
    Assistant just as it does over MQTT.
+
+The server's owner may need to approve a new device before it can report.
+Pairing tells you when that's the case. Until the owner approves it, the agent
+tries again every 60 seconds, and **Run Diagnostics** shows "Waiting for the
+Server's owner to approve this device."
 
 The Linux agent has the same **Connection Settings** window. Without a tray, pair
 from the command line instead (see [Linux](#connecting-through-a-gaming-status-server)).
@@ -166,7 +172,9 @@ title. Attributes:
 
 If the PC loses power or drops off the network, the broker publishes `Offline`
 on Gaming Status Agent's behalf via its Last Will, so the sensor never sticks on a game you
-stopped playing hours ago.
+stopped playing hours ago. Through a Gaming Status Server, the agent gives the
+server the same Last Will when it connects, and the server publishes it when the
+connection drops.
 
 ## Updates
 
@@ -187,7 +195,7 @@ installs](#installing-updates-automatically). The check itself fetches one small
 only thing it identifies is the agent's own version, in the User-Agent header.
 Pre-releases are never offered.
 
-To turn it off, untick **Updates → Check for Updates Daily** in the tray menu,
+To turn it off, deselect **Updates → Check for Updates Daily** in the tray menu,
 or set [`CHECK_FOR_UPDATES`](#check_for_updates) to `false`. Turning it off also
 removes the update entity from Home Assistant. The time of the last check is
 kept in `gsa_update.json`, so restarting the agent doesn't trigger an extra
@@ -210,7 +218,7 @@ a newer version is known.
 ### Installing an update
 
 The Windows exe can update itself, with no installer. Choose **Updates → Install
-Update x.y.z** in the tray menu, or press **Install** on the update entity in
+Update x.y.z** in the tray menu, or select **Install** on the update entity in
 Home Assistant. Gaming Status Agent then:
 
 1. downloads the new `GamingStatusAgent.exe` from the release into its own
@@ -255,7 +263,7 @@ instead.
 The SHA-256 check guards against a corrupted or swapped download. It can't
 protect against someone who has taken over the GitHub repository, since they
 could change both the exe and `versions.json`; the exe isn't code-signed. The
-Home Assistant **Install** button can be pressed by anything that can publish
+Home Assistant **Install** button can be triggered by anything that can publish
 to your MQTT broker, but it can only ever install the latest official release,
 after the same checks.
 
@@ -289,7 +297,7 @@ Gaming Status Agent uses whichever source knows the game's real name, in this or
    League of Legends and Teamfight Tactics share one executable; the game's
    local Live Client Data API tells them apart once a match has loaded.
    Minecraft Java is recognized by a `javaw.exe` window titled "Minecraft",
-   which covers the official launcher, CurseForge, Prism and MultiMC alike.
+   which covers the official launcher, CurseForge, Prism, and MultiMC alike.
    Roblox is the player client, however it was started (Bloxstrap included);
    it reports as "Roblox" rather than the experience being played.
    Rockstar Games covers titles bought from Rockstar directly; Steam and Epic
@@ -304,7 +312,7 @@ Sources that know a game's real name outrank raw window titles, so a
 Playnite-launched Epic game reports as **Epic** with its proper name rather than
 as Playnite with whatever the window happens to be called.
 
-Every source above is local. Nothing needs an API key, an internet connection or
+Every source above is local. Nothing needs an API key, an internet connection, or
 a public profile, and a private account is detected just as well as a public one.
 
 ### Choosing platforms
@@ -338,7 +346,7 @@ HoYoverse is on, a Custom Games rule for `genshinimpact.exe` is no longer needed
 
 ### Emulators
 
-RetroArch, PCSX2 (PlayStation 2) and RPCS3 (PlayStation 3) can each report the
+RetroArch, PCSX2 (PlayStation 2), and RPCS3 (PlayStation 3) can each report the
 game you're playing through a control interface built into the emulator: network
 commands for RetroArch, PINE for the other two. All three are off by default,
 because nothing works until it's turned on in the emulator too. The sensor's
@@ -352,7 +360,7 @@ because nothing works until it's turned on in the emulator too. The sensor's
 3. In Gaming Status Agent, switch on **RetroArch** under **Platforms**.
 
 RetroArch reports the game's file name, so Gaming Status Agent tidies it into a
-title: region, revision and dump tags go, and a trailing ", The" moves to the
+title: region, revision, and dump tags go, and a trailing ", The" moves to the
 front. `Legend of Zelda, The - A Link to the Past (USA) [!]` is published as
 `The Legend of Zelda - A Link to the Past`, which finds cover art and keeps
 regional copies under one playtime. A game paused in RetroArch's menu still
@@ -411,13 +419,14 @@ Ubisoft keeps achievement data only on your PC, so Gaming Status Agent reads it
 from Ubisoft Connect's local cache and sends it to Home Assistant, where Gaming
 Status shows it as a Ubisoft library, live achievements while you play, and
 unlock notifications with the real achievement icons. It's on whenever Ubisoft is
-tracked; untick **Send Ubisoft achievements and library to Home Assistant** under
+tracked; deselect **Send Ubisoft achievements and library to Home Assistant** under
 **Platforms** to turn it off.
 
-- **Read-only.** It reads the ownership, achievement and unlock files in
-  `%LOCALAPPDATA%\Ubisoft Game Launcher`, `%ProgramData%\Ubisoft\Ubisoft Game Launcher`
-  and the launcher's install folder. It never writes to, moves or locks them.
-- **What's sent**, retained, to your broker only:
+- **Read-only.** It reads the ownership, achievement, and unlock files in
+  `%LOCALAPPDATA%\Ubisoft Game Launcher`, `%ProgramData%\Ubisoft\Ubisoft Game Launcher`,
+  and the launcher's install folder. It never writes to, moves, or locks them.
+- **What's sent**, retained, to your broker only (through the Gaming Status
+  Server, if you paired with one):
   `gaming_status_agent/<device>/ubisoft/library` (every game with achievements:
   title, unlocked/total, and its 10 most recent unlocks) and
   `.../ubisoft/icon/<game>/<achievement>` (the icon of each of those recent
@@ -548,11 +557,12 @@ user name.
 | Symptom | Likely cause |
 |---|---|
 | No sensor in Home Assistant | Broker address or credentials. Diagnostics shows whether the agent is connected, and why not if it isn't |
+| "Waiting for the Server's owner to approve this device" | The server's owner hasn't approved this device yet. The agent tries again every 60 seconds and starts reporting once they do |
 | "This device was revoked on the server" | The server's owner revoked it. Ask for a new invite and choose **Pair with Invite...** again |
 | Sensor stuck on an old game | Use Force Offline. If it recurs, send the diagnostics report |
 | A Steam or Xbox game isn't detected | Both start switched off. Turn them on under **Platforms**, or use HA's own Steam/Xbox integration |
 | An Xbox game reports an odd name | Its Store display name couldn't be resolved, so the package id was used. Add a Custom Games rule to override it |
-| Wrong name for an emulated game | For RetroArch, PCSX2 or RPCS3, switch the emulator on under **Platforms** and in the emulator (see [Emulators](#emulators)). Otherwise add a Custom Games rule matching the window title |
+| Wrong name for an emulated game | For RetroArch, PCSX2, or RPCS3, switch the emulator on under **Platforms** and in the emulator (see [Emulators](#emulators)). Otherwise add a Custom Games rule matching the window title |
 | RetroArch is running but its game isn't detected | Network Commands aren't on, RetroArch wasn't restarted after turning them on, or its port doesn't match `RETROARCH_CMD_PORT`. Diagnostics shows RetroArch's answer |
 | A game isn't detected at all | Diagnostics will show its window and process chain. If its launcher shows as `UNRECOGNIZED`, open an issue with that line |
 | Ubisoft games named `Unknown Ubisoft Game (1234)` | The catalog didn't have that id. Add a `UBISOFT_OVERRIDES` entry, and consider opening a PR against the catalog |
@@ -566,12 +576,15 @@ refreshes without closing Gaming Status Agent.
 
 Everything stays between this PC and your broker (or the Gaming Status Server
 you paired with). Gaming Status Agent makes only
-two kinds of outbound internet request, and sends no telemetry:
+four kinds of outbound internet request, and sends no telemetry:
 
+- the connection to the Gaming Status Server you paired with, if you use one
 - fetching the Ubisoft name catalog (while Ubisoft is tracked)
 - the daily [update check](#updates), which downloads `versions.json` from
   GitHub and sends nothing but the agent's version. Switch it off with
   **Updates → Check for Updates Daily** in the tray menu.
+- downloading the new `GamingStatusAgent.exe` from GitHub when you
+  [install an update](#installing-an-update)
 
 Your MQTT password is encrypted at rest with Windows DPAPI, scoped to your
 Windows account on this machine. A config file copied to another PC won't
@@ -594,8 +607,9 @@ gsa_update.json      when the update check last ran, and the newest version seen
 ```
 
 With Ubisoft achievements on, your Ubisoft game list and achievement unlocks
-(names, descriptions, unlock times and icons) are published to your broker.
-They never leave your network.
+(names, descriptions, unlock times, and icons) are published to your broker,
+directly or through the Gaming Status Server you paired with. They go nowhere
+else.
 
 ## Linux
 
@@ -607,12 +621,12 @@ exactly like the Windows agent.
 
 | Platform | How |
 |---|---|
-| **Steam**, native and Proton *(off by default, as on Windows)* | Steam starts every game through its `reaper` wrapper with `AppId=<id>`, Proton games included. The title comes from the `appmanifest_*.acf` files in every Steam library. Native, Flatpak and Snap installs of Steam are all found. |
-| **Epic, GOG, Amazon Games** via [Heroic](https://heroicgameslauncher.com) | There are no official Linux clients for these stores, so Heroic is the launcher used. Heroic's installed-games lists give each game's folder; a running process inside that folder is that game, reported under its store (Epic, GOG or Amazon Games) with that store's gamertag. Native and Flatpak installs of Heroic are both found, and games installed or moved while the agent is running are picked up automatically. |
+| **Steam**, native and Proton *(off by default, as on Windows)* | Steam starts every game through its `reaper` wrapper with `AppId=<id>`, Proton games included. The title comes from the `appmanifest_*.acf` files in every Steam library. Native, Flatpak, and Snap installs of Steam are all found. |
+| **Epic, GOG, and Amazon Games** via [Heroic](https://heroicgameslauncher.com) | There are no official Linux clients for these stores, so Heroic is the launcher used. Heroic's installed-games lists give each game's folder; a running process inside that folder is that game, reported under its store (Epic, GOG, or Amazon Games) with that store's gamertag. Native and Flatpak installs of Heroic are both found, and games installed or moved while the agent is running are picked up automatically. |
 | **Lutris** | Reads the game name Lutris gives the game's process. A Steam game started from Lutris still reports as Steam. |
-| **PCSX2** | Asks the running emulator for the game's title over PINE, PCSX2's control socket. Native, AppImage and Flatpak builds all work. *Off by default.* See [Emulators](#emulators) for setup. |
+| **PCSX2** | Asks the running emulator for the game's title over PINE, PCSX2's control socket. Native, AppImage, and Flatpak builds all work. *Off by default.* See [Emulators](#emulators) for setup. |
 | **RPCS3** *(experimental)* | The same as PCSX2, over RPCS3's IPC server (`rpcs3.sock`). *Off by default.* See [Emulators](#emulators) for setup. |
-| **RetroArch** | Asks RetroArch for the loaded game over its network commands (UDP port 55355), and tidies the file name into a title. Native, AppImage, Flatpak and Steam builds all work, EmuDeck's included. Checked before Steam, so the Steam build reports the game. *Off by default.* See [Emulators](#emulators) for setup. |
+| **RetroArch** | Asks RetroArch for the loaded game over its network commands (UDP port 55355), and tidies the file name into a title. Native, AppImage, Flatpak, and Steam builds all work, EmuDeck's included. Checked before Steam, so the Steam build reports the game. *Off by default.* See [Emulators](#emulators) for setup. |
 | **Custom** | Rules by process name (use `game.exe` for a Wine or Proton game) or by window title. Window-title rules need an X11 session and `wmctrl`. Wayland doesn't allow listing other apps' windows, so use process-name rules there. Window titles are checked every 10 seconds, so a title rule can take a few seconds longer to notice a game than a process-name rule. |
 
 ### Install
@@ -627,12 +641,13 @@ Use a clone of this repository, or the `gaming-status-agent-linux` zip from the
 [Releases page](../../releases/latest). Keep the `linux` and `assets` folders
 side by side.
 
-On first run the agent writes a default config, turns on **Start at login**, and
+On first run the agent writes a default config, turns on **Start Gaming Status
+Agent at Login**, and
 opens the **Connection Settings** and **Platforms** windows. Everything is
 editable later from the tray menu, which has the same items as the Windows agent.
 
 Files live in `~/.config/gaming-status-agent/` (`gsa_config.json`,
-`gsa_debug.log`). If the `keyring` package and a desktop keyring are available,
+`gsa_debug.log`, and `gsa_update.json`). If the `keyring` package and a desktop keyring are available,
 the MQTT password is stored there rather than in the config file. Otherwise it
 is kept in the config file, which only your user can read.
 
@@ -698,7 +713,7 @@ version shows up in the log and as the Home Assistant
 ### Diagnostics
 
 `python3 linux/gsa_linux.py --diagnose` prints what the agent finds (Steam libraries,
-Heroic installs, emulator PINE sockets, RetroArch's answer, running launchers) and what it would publish right now. The
+Heroic installs, emulator PINE sockets, RetroArch's answer, and running launchers) and what it would publish right now. The
 tray's **Run Diagnostics** shows the same report.
 
 ### More than one computer
@@ -765,11 +780,11 @@ rebuild - nothing in the code needs changing, and if the file is missing Gaming 
 falls back to a drawn placeholder rather than showing Tk's default feather.
 
 `version_info.txt` supplies the exe's Windows metadata. Its `FileDescription`
-is what Task Manager, Startup Apps and Properties → Details display; drop the
+is what Task Manager, Startup Apps, and Properties → Details display; drop the
 flag and they all fall back to the filename. Keep its version numbers in step
 with `GSA_VERSION` in `windows/gsa_tracker.py`, which the diagnostics report prints.
 
-`build\`, `dist\` and `GamingStatusAgent.spec` are build artifacts and are gitignored.
+`build\`, `dist\`, and `GamingStatusAgent.spec` are build artifacts and are gitignored.
 
 `windows/gsa_diagnose.py` is a command-line front end for the same diagnostics report
 (`python gsa_diagnose.py > report.txt`). It's a development convenience and is
@@ -841,7 +856,7 @@ opens each run with `=== GAMING STATUS AGENT 1.1.0 LAUNCHED ===`.
 ## Credits
 
 - **[UbiSlot](https://github.com/BalTor02/UbiSlot)** by Balkrishna Toraskar
-  (BalTor02), MIT License: the Ubisoft Connect ownership, achievement and unlock
+  (BalTor02), MIT License: the Ubisoft Connect ownership, achievement, and unlock
   file parsing behind [Ubisoft achievements and library](#ubisoft-achievements-and-library)
   is ported from it. UbiSlot's license notice is included in
   `windows/gsa_ubisoft.py`.
@@ -876,7 +891,7 @@ it is not covered by this project's MIT license. pystray's source is available
 from the link above, and you can swap in your own copy of it by building the exe
 yourself (see [Building](#building)).
 
-The exe also bundles paho-mqtt, Pillow, psutil, six, watchdog, and the Python
+The exe also bundles paho-mqtt, Pillow, psutil, six, watchdog, websockets, and the Python
 runtime, each under its own permissive license. Every bundled component's
 license text ships next to the exe in every release as
 `GamingStatusAgent-third-party-licenses.txt` (kept in
