@@ -30,7 +30,7 @@ import psutil
 import gsa_ubisoft
 import gsa_server
  
-GSA_VERSION = "1.7.3"
+GSA_VERSION = "1.7.4"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -272,7 +272,10 @@ DEFAULT_CONFIG = {
     # Install a new version as soon as one is found and no game is running,
     # instead of waiting for Install Update. Off by default. Switched from the
     # tray, and only offered where the exe can replace itself.
-    "AUTO_INSTALL_UPDATES": False
+    "AUTO_INSTALL_UPDATES": False,
+    # Let Gaming Status Server's web UI ask for the Run Diagnostics report.
+    # Switched from the tray.
+    "ALLOW_DIAGNOSTICS": True
 }
 
 # A launcher gets its own profile name only where the service has a distinct
@@ -694,7 +697,7 @@ def load_config():
     # A hand-edited config can carry "false" or 0 here; bool("false") is True,
     # so the string forms are resolved before coercing.
     for enable_key in (*PLATFORM_ENABLE_KEYS.values(), "UBISOFT_ACHIEVEMENTS",
-                       "CHECK_FOR_UPDATES", "AUTO_INSTALL_UPDATES"):
+                       "CHECK_FOR_UPDATES", "AUTO_INSTALL_UPDATES", "ALLOW_DIAGNOSTICS"):
         raw = merged.get(enable_key, DEFAULT_CONFIG[enable_key])
         if isinstance(raw, str):
             raw = raw.strip().lower() not in ("", "0", "false", "no", "off")
@@ -2907,6 +2910,7 @@ def build_diagnostic_report():
     out.append(f"  Catalog URL      : {catalog_url}"
                f"{'' if catalog_url == DEFAULT_CATALOG_URL else '   (custom)'}")
     out.append(f"  Custom games     : {len(CONFIG.get('CUSTOM_GAMES', []))}")
+    out.append(f"  Remote diagnostics: {'allowed' if diagnostics_allowed() else 'off'}")
 
     section("UPDATES")
     with UPDATE_LOCK:
@@ -3896,6 +3900,113 @@ def subscribe_install_command(mqtt_client):
         mqtt_client.subscribe(topic, qos=1)
 
 
+# --- REMOTE DIAGNOSTICS ---
+# Gaming Status Server's web UI can ask for the Run Diagnostics report. The
+# request and the reply use this agent's own topics, so they work over MQTT and
+# through a Gaming Status Server alike, and neither is retained.
+DIAGNOSTICS_MAX_BYTES = 256 * 1024
+DIAGNOSTICS_COOLDOWN = 30
+DIAGNOSTICS_ID_RE = re.compile(r"^[0-9a-f]{8,64}$")
+DIAGNOSTICS_LOCK = threading.Lock()
+DIAGNOSTICS_STATE = {"running": False, "last": 0.0}
+
+
+def diagnostics_allowed():
+    return bool(CONFIG.get("ALLOW_DIAGNOSTICS", True))
+
+
+def get_diagnostics_request_topic():
+    return f"gaming_status_agent/{PROFILE_SANITIZED}/diagnostics/request"
+
+
+def get_diagnostics_reply_topic():
+    return f"gaming_status_agent/{PROFILE_SANITIZED}/diagnostics"
+
+
+def shorten_report(report):
+    """At most DIAGNOSTICS_MAX_BYTES of UTF-8, marked when shortened."""
+    data = report.encode("utf-8")
+    if len(data) <= DIAGNOSTICS_MAX_BYTES:
+        return report
+    note = "\n[report shortened]"
+    keep = DIAGNOSTICS_MAX_BYTES - len(note.encode("utf-8"))
+    return data[:keep].decode("utf-8", "ignore") + note
+
+
+def _send_diagnostics_reply(request_id, **fields):
+    mqtt_client = client
+    if not mqtt_client:
+        return
+    try:
+        mqtt_client.publish(get_diagnostics_reply_topic(), json.dumps({"id": request_id, **fields}),
+                            qos=1, retain=False)
+    except Exception as e:
+        debug_log(f"Could not send the diagnostics report: {e}")
+
+
+def _build_diagnostics_reply(request_id):
+    try:
+        report = build_diagnostic_report()
+    except Exception as e:
+        report = f"Diagnostics failed: {e}"
+    finally:
+        with DIAGNOSTICS_LOCK:
+            DIAGNOSTICS_STATE.update(running=False, last=time.time())
+    _send_diagnostics_reply(request_id, report=shorten_report(str(report)))
+    debug_log("Diagnostics report sent.")
+
+
+def _on_diagnostics_request(mqtt_client, userdata, message):
+    """A request from Gaming Status Server. Runs on the network thread, so the
+    report is built on a thread of its own."""
+    try:
+        if message.retain:
+            # A stored request is a leftover, not someone asking now.
+            return
+        try:
+            request = json.loads(message.payload.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return
+        request_id = request.get("id") if isinstance(request, dict) else None
+        if not isinstance(request_id, str) or not DIAGNOSTICS_ID_RE.match(request_id):
+            return
+        debug_log("Diagnostics requested from Home Assistant.")
+        if not diagnostics_allowed():
+            debug_log("Not sent: Allow Remote Diagnostics is off.")
+            _send_diagnostics_reply(request_id, error="turned_off")
+            return
+        with DIAGNOSTICS_LOCK:
+            busy = (DIAGNOSTICS_STATE["running"]
+                    or 0 <= time.time() - DIAGNOSTICS_STATE["last"] < DIAGNOSTICS_COOLDOWN)
+            if not busy:
+                DIAGNOSTICS_STATE["running"] = True
+        if busy:
+            _send_diagnostics_reply(request_id, error="busy")
+            return
+        threading.Thread(target=_build_diagnostics_reply, args=(request_id,), daemon=True,
+                         name="RemoteDiagnostics").start()
+    except Exception as e:
+        debug_log(f"Could not handle the diagnostics request: {e}")
+
+
+def subscribe_diagnostics_request(mqtt_client):
+    """Asked again after every connect, as subscriptions don't carry over."""
+    topic = get_diagnostics_request_topic()
+    mqtt_client.message_callback_add(topic, _on_diagnostics_request)
+    mqtt_client.subscribe(topic, qos=1)
+
+
+def toggle_diagnostics(icon, item):
+    CONFIG["ALLOW_DIAGNOSTICS"] = not diagnostics_allowed()
+    save_config()
+    debug_log(f"Allow Remote Diagnostics {'on' if diagnostics_allowed() else 'off'}.")
+    refresh_tray_menu()
+
+
+def diagnostics_checked(item=None):
+    return diagnostics_allowed()
+
+
 def install_menu_visible(item=None):
     with UPDATE_LOCK:
         installing = UPDATE_INFO["installing"]
@@ -4020,6 +4131,7 @@ def _on_connect(mqtt_client, userdata, *args):
             setup_mqtt_discovery(mqtt_client)
             setup_update_discovery(mqtt_client)
             subscribe_install_command(mqtt_client)
+            subscribe_diagnostics_request(mqtt_client)
             republish_current_state()
             if ubisoft_reporter:
                 ubisoft_reporter.request_publish()
@@ -5464,6 +5576,7 @@ def create_tray_menu():
                          checked=startup_enabled),
         pystray.MenuItem("Updates", create_updates_menu()),
         pystray.MenuItem("Run Diagnostics", open_diagnostics),
+        pystray.MenuItem("Allow Remote Diagnostics", toggle_diagnostics, checked=diagnostics_checked),
         pystray.MenuItem("Force Offline", force_offline),
         pystray.MenuItem("Quit", quit_app)
     )

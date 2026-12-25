@@ -42,7 +42,7 @@ import psutil
 
 import gsa_server
 
-GSA_VERSION = "1.4.3"
+GSA_VERSION = "1.4.4"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -168,7 +168,10 @@ DEFAULT_CONFIG = {
     "SERVER_HOME_URL": "",
     # Once a day, ask GitHub whether a newer release exists, and say so in the
     # tray and as a Home Assistant update entity. Switched from the tray.
-    "CHECK_FOR_UPDATES": True
+    "CHECK_FOR_UPDATES": True,
+    # Let Gaming Status Server's web UI ask for the Run Diagnostics report.
+    # Switched from the tray.
+    "ALLOW_DIAGNOSTICS": True
 }
 
 SERVER_PAIRING_KEYS = ("SERVER_URL", "SERVER_TOKEN", "SERVER_LABEL", "SERVER_PROFILE")
@@ -387,7 +390,7 @@ def load_config():
     merged["POLL_INTERVAL"] = _coerce_int(merged.get("POLL_INTERVAL"), 5, 1, 3600)
     merged["MQTT_TLS"] = bool(merged.get("MQTT_TLS"))
 
-    for enable_key in (*PLATFORM_ENABLE_KEYS.values(), "CHECK_FOR_UPDATES"):
+    for enable_key in (*PLATFORM_ENABLE_KEYS.values(), "CHECK_FOR_UPDATES", "ALLOW_DIAGNOSTICS"):
         raw = merged.get(enable_key, DEFAULT_CONFIG[enable_key])
         if isinstance(raw, str):
             raw = raw.strip().lower() not in ("", "0", "false", "no", "off")
@@ -1440,6 +1443,11 @@ RELEASES_URL = "https://github.com/adamjthompson/Gaming-Status-Agent/releases/la
 RELEASE_TAG_URL = "https://github.com/adamjthompson/Gaming-Status-Agent/releases/tag/{tag}"
 UPDATE_PLATFORM_KEY = "linux"
 UPDATE_TITLE = "Gaming Status Agent for Linux"
+# The version the check compares against. The Steam Deck plugin sets its own,
+# with its own manifest, release links, key, and title above.
+UPDATE_CURRENT_VERSION = ""
+# What the notification for a new version says.
+UPDATE_NOTICE = "Version {latest} is available. Open Updates in the tray menu to download it."
 UPDATE_CHECK_INTERVAL = 24 * 3600
 # The first check waits a minute so it never competes with startup, and a
 # failed check is retried at the next wake-up rather than a day later.
@@ -1457,6 +1465,9 @@ UPDATE_INFO = {"latest": "", "tag": "", "available": False,
                "last_check": 0.0, "last_attempt": 0.0, "error": ""}
 update_checker = None
 tray_icon = None
+# Set by the Steam Deck plugin, which has no tray: called with (message, title)
+# instead of a desktop notification. Returns whether it was shown.
+NOTIFIER = None
 
 
 def update_check_enabled():
@@ -1471,9 +1482,14 @@ def _is_newer(latest, current):
         return False
 
 
+def current_version():
+    """The version the update check compares against."""
+    return UPDATE_CURRENT_VERSION or GSA_VERSION
+
+
 def _set_update_info(latest, tag):
     """Record the newest release seen. True if it is newer than this copy."""
-    available = _is_newer(latest, GSA_VERSION)
+    available = _is_newer(latest, current_version())
     with UPDATE_LOCK:
         UPDATE_INFO.update(latest=latest, tag=tag, available=available)
     return available
@@ -1528,7 +1544,7 @@ def fetch_latest_version():
     # Only the app version goes out, in the User-Agent; nothing about the user.
     req = urllib.request.Request(
         UPDATE_MANIFEST_URL,
-        headers={'User-Agent': f'Gaming-Status-Agent/{GSA_VERSION}'}
+        headers={'User-Agent': f'Gaming-Status-Agent/{current_version()}'}
     )
     with urllib.request.urlopen(req, timeout=10) as response:
         content = response.read(MAX_MANIFEST_BYTES + 1)
@@ -1554,7 +1570,7 @@ def get_update_state_topic():
 
 
 def _update_state_payload():
-    payload = {"installed_version": GSA_VERSION, "title": UPDATE_TITLE}
+    payload = {"installed_version": current_version(), "title": UPDATE_TITLE}
     with UPDATE_LOCK:
         latest = UPDATE_INFO["latest"]
     # Until a check succeeds Home Assistant shows "unknown", rather than
@@ -1612,7 +1628,14 @@ def refresh_tray_menu():
 
 
 def notify(message, title="Gaming Status Agent"):
-    """Show a desktop notification. True if it was shown."""
+    """Show a desktop notification, or hand it to NOTIFIER. True if it was
+    shown."""
+    if NOTIFIER is not None:
+        try:
+            return bool(NOTIFIER(message, title))
+        except Exception as e:
+            debug_log(f"Could not show a notification: {e}")
+            return False
     icon = tray_icon
     # Some pystray backends (plain X11 tray) cannot show notifications.
     if not icon or not getattr(icon, "HAS_NOTIFICATION", False):
@@ -1626,9 +1649,7 @@ def notify(message, title="Gaming Status Agent"):
 
 
 def notify_update(latest):
-    action = "download"
-    return notify(f"Version {latest} is available. Open Updates in the tray menu to {action} it.",
-                  "Gaming Status Agent update")
+    return notify(UPDATE_NOTICE.format(latest=latest), f"{UPDATE_TITLE} update")
 
 
 class UpdateChecker(threading.Thread):
@@ -1705,9 +1726,9 @@ class UpdateChecker(threading.Thread):
             UPDATE_INFO.update(error="", last_check=now)
         self.state.update(last_check=now, latest=latest, tag=tag)
         if available:
-            debug_log(f"Update available: {latest} (this is {GSA_VERSION}). {release_url()}")
+            debug_log(f"Update available: {latest} (this is {current_version()}). {release_url()}")
         else:
-            debug_log(f"Update check: {GSA_VERSION} is current (latest release has {latest}).")
+            debug_log(f"Update check: {current_version()} is current (latest release has {latest}).")
 
         # With the check off, the Home Assistant entity has been removed.
         if update_check_enabled():
@@ -1825,6 +1846,7 @@ def _on_connect(mqtt_client, userdata, *args):
         try:
             setup_mqtt_discovery(mqtt_client)
             setup_update_discovery(mqtt_client)
+            subscribe_diagnostics_request(mqtt_client)
             republish_current_state()
         except Exception as e:
             debug_log(f"Post-connect publish failed: {e}")
@@ -1838,6 +1860,116 @@ def _on_disconnect(mqtt_client, userdata, *args):
     # The Gaming Status Server client logs its own disconnects, with the reason.
     if not _rc_is_success(rc) and not using_server():
         debug_log(f"MQTT connection lost ({rc}); retrying automatically.")
+
+
+# --- REMOTE DIAGNOSTICS ---
+# Gaming Status Server's web UI can ask for the Run Diagnostics report. The
+# request and the reply use this agent's own topics, so they work over MQTT and
+# through a Gaming Status Server alike, and neither is retained.
+DIAGNOSTICS_MAX_BYTES = 256 * 1024
+DIAGNOSTICS_COOLDOWN = 30
+DIAGNOSTICS_ID_RE = re.compile(r"^[0-9a-f]{8,64}$")
+DIAGNOSTICS_LOCK = threading.Lock()
+DIAGNOSTICS_STATE = {"running": False, "last": 0.0}
+# Set by the Steam Deck plugin to add its own lines; build_diagnostic_report
+# otherwise.
+DIAGNOSTIC_REPORT = None
+
+
+def diagnostics_allowed():
+    return bool(CONFIG.get("ALLOW_DIAGNOSTICS", True))
+
+
+def get_diagnostics_request_topic():
+    return f"gaming_status_agent/{PROFILE_SANITIZED}/diagnostics/request"
+
+
+def get_diagnostics_reply_topic():
+    return f"gaming_status_agent/{PROFILE_SANITIZED}/diagnostics"
+
+
+def shorten_report(report):
+    """At most DIAGNOSTICS_MAX_BYTES of UTF-8, marked when shortened."""
+    data = report.encode("utf-8")
+    if len(data) <= DIAGNOSTICS_MAX_BYTES:
+        return report
+    note = "\n[report shortened]"
+    keep = DIAGNOSTICS_MAX_BYTES - len(note.encode("utf-8"))
+    return data[:keep].decode("utf-8", "ignore") + note
+
+
+def _send_diagnostics_reply(request_id, **fields):
+    mqtt_client = client
+    if not mqtt_client:
+        return
+    try:
+        mqtt_client.publish(get_diagnostics_reply_topic(), json.dumps({"id": request_id, **fields}),
+                            qos=1, retain=False)
+    except Exception as e:
+        debug_log(f"Could not send the diagnostics report: {e}")
+
+
+def _build_diagnostics_reply(request_id):
+    try:
+        report = (DIAGNOSTIC_REPORT or build_diagnostic_report)()
+    except Exception as e:
+        report = f"Diagnostics failed: {e}"
+    finally:
+        with DIAGNOSTICS_LOCK:
+            DIAGNOSTICS_STATE.update(running=False, last=time.time())
+    _send_diagnostics_reply(request_id, report=shorten_report(str(report)))
+    debug_log("Diagnostics report sent.")
+
+
+def _on_diagnostics_request(mqtt_client, userdata, message):
+    """A request from Gaming Status Server. Runs on the network thread, so the
+    report is built on a thread of its own."""
+    try:
+        if message.retain:
+            # A stored request is a leftover, not someone asking now.
+            return
+        try:
+            request = json.loads(message.payload.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return
+        request_id = request.get("id") if isinstance(request, dict) else None
+        if not isinstance(request_id, str) or not DIAGNOSTICS_ID_RE.match(request_id):
+            return
+        debug_log("Diagnostics requested from Home Assistant.")
+        if not diagnostics_allowed():
+            debug_log("Not sent: Allow Remote Diagnostics is off.")
+            _send_diagnostics_reply(request_id, error="turned_off")
+            return
+        with DIAGNOSTICS_LOCK:
+            busy = (DIAGNOSTICS_STATE["running"]
+                    or 0 <= time.time() - DIAGNOSTICS_STATE["last"] < DIAGNOSTICS_COOLDOWN)
+            if not busy:
+                DIAGNOSTICS_STATE["running"] = True
+        if busy:
+            _send_diagnostics_reply(request_id, error="busy")
+            return
+        threading.Thread(target=_build_diagnostics_reply, args=(request_id,), daemon=True,
+                         name="RemoteDiagnostics").start()
+    except Exception as e:
+        debug_log(f"Could not handle the diagnostics request: {e}")
+
+
+def subscribe_diagnostics_request(mqtt_client):
+    """Asked again after every connect, as subscriptions don't carry over."""
+    topic = get_diagnostics_request_topic()
+    mqtt_client.message_callback_add(topic, _on_diagnostics_request)
+    mqtt_client.subscribe(topic, qos=1)
+
+
+def toggle_diagnostics(icon, item):
+    CONFIG["ALLOW_DIAGNOSTICS"] = not diagnostics_allowed()
+    save_config()
+    debug_log(f"Allow Remote Diagnostics {'on' if diagnostics_allowed() else 'off'}.")
+    refresh_tray_menu()
+
+
+def diagnostics_checked(item=None):
+    return diagnostics_allowed()
 
 
 # --- POLLER ---
@@ -2175,6 +2307,7 @@ def build_diagnostic_report():
     def when(epoch):
         return datetime.fromtimestamp(epoch).strftime('%Y-%m-%d %H:%M:%S') if epoch else "never"
 
+    out.append(f"Remote diagnostics: {'allowed' if diagnostics_allowed() else 'off'}")
     out.append(f"Updates: checking {'on' if update_check_enabled() else 'off'}, "
                f"last check {when(info['last_check'])}")
     if info["latest"]:
@@ -2850,6 +2983,7 @@ def create_tray_menu():
                          checked=startup_enabled),
         pystray.MenuItem("Updates", create_updates_menu()),
         pystray.MenuItem("Run Diagnostics", _on_ui(show_diagnostics_ui)),
+        pystray.MenuItem("Allow Remote Diagnostics", toggle_diagnostics, checked=diagnostics_checked),
         pystray.MenuItem("Force Offline", force_offline),
         pystray.MenuItem("Quit", quit_app)
     )
