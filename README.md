@@ -97,6 +97,7 @@ tray menu.
 | **Start Gaming Status Agent at Login** | Starts the agent when you sign in. On by default |
 | **Updates** | Your version, update settings, and installing a new version. See [The Updates menu](#the-updates-menu) |
 | **Run Diagnostics** | Shows exactly what Gaming Status Agent currently sees and why. Start here when something looks wrong |
+| **Allow Remote Diagnostics** | Lets Gaming Status Server's web UI ask for the same report. On by default. See [Remote diagnostics](#remote-diagnostics) |
 | **Force Offline** | Immediately publish Offline, whatever detection thinks |
 | **Quit** | Publishes Offline, then exits |
 
@@ -171,7 +172,7 @@ title. Attributes:
 | `Ubisoft Topic` | *(Windows)* Where the Ubisoft achievements and library are published (see [Ubisoft achievements](#ubisoft-achievements-and-library)), or `None` when that's switched off |
 | `Agent` | Which agent sent it: `windows`, `linux`, or `decky` |
 | `Agent Version` | That agent's version, e.g. `1.7.3` |
-| `Agent Status` | `Running` while Gaming Status Agent is running, or `Stopped` once it has quit or lost its connection. The state is `Offline` in both cases, so this tells them apart. Gaming Status Server uses it to show which Agents on MQTT are online |
+| `Agent Status` | `Running` while Gaming Status Agent is running, or `Stopped` once it has quit or lost its connection. The state is `Offline` in both cases, so this tells them apart. Gaming Status Server uses it to show which Agents in its MQTT Broker list are online |
 
 If the PC loses power or drops off the network, the broker publishes `Offline`
 on Gaming Status Agent's behalf via its Last Will, with `Agent Status` set to `Stopped`, so the sensor never sticks on a game you
@@ -543,6 +544,12 @@ tracked; see [Installing updates automatically](#installing-updates-automaticall
 It needs `CHECK_FOR_UPDATES` on. The tray's **Updates → Automatically Install
 Updates** item changes the same setting.
 
+### `ALLOW_DIAGNOSTICS`
+
+`true` (default) lets Gaming Status Server's web UI ask for the Run Diagnostics
+report; see [Remote diagnostics](#remote-diagnostics). `false` turns it off. The
+tray's **Allow Remote Diagnostics** item changes the same setting.
+
 ---
 
 ## Troubleshooting
@@ -574,6 +581,21 @@ Newly installed games are picked up on restart. **Save & Apply** in Settings
 refreshes without closing Gaming Status Agent.
 
 ---
+
+### Remote diagnostics
+
+Gaming Status Server 0.8.0 or later can ask a running agent for its Run
+Diagnostics report: select **Diagnostics** next to the computer in the Server's
+web UI. It works over MQTT and through the Server alike. The agent logs each
+request, sends at most one report every 30 seconds, and shortens a report over
+256 KiB.
+
+The report is the same text **Run Diagnostics** shows: your settings without the
+MQTT password or the Server pairing, the launchers and games found, every
+visible window title, and the launcher processes. It goes to your broker, or the
+Server you paired with, and isn't kept there. To stop it being sent, deselect
+**Allow Remote Diagnostics** in the tray menu. The Server is then told it's
+turned off.
 
 ## Privacy
 
@@ -608,6 +630,9 @@ gsa_ubi_ids.json     cached game-name catalog
 gsa_ubi_icons.json   Ubisoft achievement icons already sent to the broker
 gsa_update.json      when the update check last ran, and the newest version seen
 ```
+
+With **Allow Remote Diagnostics** on, the Run Diagnostics report is sent when
+Gaming Status Server asks for it; see [Remote diagnostics](#remote-diagnostics).
 
 With Ubisoft achievements on, your Ubisoft game list and achievement unlocks
 (names, descriptions, unlock times, and icons) are published to your broker,
@@ -718,6 +743,8 @@ version shows up in the log and as the Home Assistant
 `python3 linux/gsa_linux.py --diagnose` prints what the agent finds (Steam libraries,
 Heroic installs, emulator PINE sockets, RetroArch's answer, and running launchers) and what it would publish right now. The
 tray's **Run Diagnostics** shows the same report.
+Gaming Status Server can ask for it too ([Remote diagnostics](#remote-diagnostics)).
+Without a tray, turn that off by setting `ALLOW_DIAGNOSTICS` to `false` in the config file.
 
 ### More than one computer
 
