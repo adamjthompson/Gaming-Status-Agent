@@ -42,7 +42,7 @@ import psutil
 
 import gsa_server
 
-GSA_VERSION = "1.4.2"
+GSA_VERSION = "1.4.3"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -1297,7 +1297,10 @@ def gog_game_id(launcher, game_title):
     return GOG_ID_BY_TITLE.get(game_title, "None")
 
 
-def _payload(game_title, launcher, start_time, end_time, profile):
+def _payload(game_title, launcher, start_time, end_time, profile, running=True):
+    """A sensor state. Agent Status tells idle ("Offline" while running) from
+    stopped ("Offline" in the last will or on Quit), which nothing reading the
+    broker, such as Gaming Status Server, could otherwise tell apart."""
     return {
         "Profile Name": profile,
         "Game Title": game_title,
@@ -1307,7 +1310,10 @@ def _payload(game_title, launcher, start_time, end_time, profile):
         "Machine": MACHINE_NAME,
         "OS": "Linux",
         "GOG Game ID": gog_game_id(launcher, game_title),
-        "Console": console_for(launcher, game_title)
+        "Console": console_for(launcher, game_title),
+        "Agent": SERVER_AGENT,
+        "Agent Version": SERVER_AGENT_VERSION or GSA_VERSION,
+        "Agent Status": "Running" if running else "Stopped",
     }
 
 
@@ -1346,8 +1352,10 @@ def publish_global_state(status, game_title, launcher_name, wait=False):
     _publish_payload(payload, wait=wait)
 
 
-def _offline_payload():
-    return _payload("Offline", "None", "None", "None", profile_for_launcher("None"))
+def _offline_payload(running=False):
+    """Offline. By default the Agent has stopped: its last will, and the final
+    state on Quit."""
+    return _payload("Offline", "None", "None", "None", profile_for_launcher("None"), running)
 
 
 def _publish_payload(payload, wait=False):
@@ -1388,7 +1396,7 @@ def republish_current_state():
     with STATE_LOCK:
         state = dict(GLOBAL_STATE)
     if state["status"] != "playing":
-        _publish_payload(_offline_payload())
+        _publish_payload(_offline_payload(running=True))
         return
     _publish_payload(_payload(state["game"], state["launcher"], state["start_time"], "None",
                               profile_for_launcher(state["launcher"])))
@@ -1896,7 +1904,9 @@ def stop_services():
         old_client, client = client, None
     if old_client:
         try:
-            # client is already None, so publish through the old one directly.
+            # client is already None, so this only resets the state to idle,
+            # and the old client sends the final, stopped state directly. It
+            # goes out even when the Agent was already idle.
             publish_global_state("idle", "Offline", "None")
             old_client.publish(get_state_topic(), json.dumps(_offline_payload()),
                                qos=1, retain=True).wait_for_publish(timeout=2)

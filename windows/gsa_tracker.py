@@ -30,7 +30,7 @@ import psutil
 import gsa_ubisoft
 import gsa_server
  
-GSA_VERSION = "1.7.2"
+GSA_VERSION = "1.7.3"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -1603,7 +1603,8 @@ def publish_global_state(status, game_title, launcher_name, wait=False):
             "GOG Game ID": gog_game_id(GLOBAL_STATE["launcher"], game_title),
             "Console": console_for(GLOBAL_STATE["launcher"], game_title),
             "Ubisoft Game ID": ubisoft_game_id(GLOBAL_STATE["launcher"]),
-            "Ubisoft Topic": ubisoft_topic_field()
+            "Ubisoft Topic": ubisoft_topic_field(),
+            **_agent_fields(running=True)
         }
 
     debug_log(f"Attempting to publish via {link_name()}: {game_title} on {launcher_name}")
@@ -1625,7 +1626,19 @@ def _publish_raw(topic, data):
         return False
 
 
+def _agent_fields(running):
+    """Which Agent sent the state, and whether it's still running. Idle and
+    stopped both show "Offline" as the game, so without this nothing reading
+    the broker (such as Gaming Status Server) could tell them apart."""
+    return {
+        "Agent": "windows",
+        "Agent Version": GSA_VERSION,
+        "Agent Status": "Running" if running else "Stopped",
+    }
+
+
 def _offline_payload():
+    """The Agent has stopped: its last will, and the final state on Quit."""
     return {
         "Profile Name": profile_for_launcher("None"),
         "Game Title": "Offline",
@@ -1638,8 +1651,26 @@ def _offline_payload():
         "GOG Game ID": "None",
         "Console": "None",
         "Ubisoft Game ID": "None",
-        "Ubisoft Topic": ubisoft_topic_field()
+        "Ubisoft Topic": ubisoft_topic_field(),
+        **_agent_fields(running=False)
     }
+
+
+def _publish_stopped():
+    """The final state before disconnecting: Offline, and Agent Status
+    Stopped. It's sent even when the Agent is already idle, which
+    publish_global_state would skip as unchanged."""
+    global GLOBAL_STATE
+    end_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with STATE_LOCK:
+        # A restart then starts from idle, as the trackers do.
+        GLOBAL_STATE = {"status": "idle", "game": "Offline", "launcher": "None", "start_time": "None"}
+    payload = _offline_payload()
+    payload["End Time"] = end_time
+    debug_log(f"Attempting to publish via {link_name()}: stopped")
+    # Block until it's actually on the wire; loop_stop() otherwise discards
+    # it while it is still queued.
+    _publish_payload(payload, wait=True)
 
 
 def _publish_payload(payload, wait=False):
@@ -1812,7 +1843,8 @@ def republish_current_state():
         "GOG Game ID": gog_game_id(state["launcher"], state["game"]),
         "Console": console_for(state["launcher"], state["game"]),
         "Ubisoft Game ID": ubisoft_game_id(state["launcher"]),
-        "Ubisoft Topic": ubisoft_topic_field()
+        "Ubisoft Topic": ubisoft_topic_field(),
+        **_agent_fields(running=True)
     }
     _publish_payload(payload)
 
@@ -4037,9 +4069,7 @@ def stop_services():
 
     if client:
         try:
-            # Block until the final Offline message is actually on the wire;
-            # loop_stop() otherwise discards it while it is still queued.
-            publish_global_state("idle", "Offline", "None", wait=True)
+            _publish_stopped()
             _drop_mqtt_client(client)
         except Exception as e:
             debug_log(f"Error during {link_name()} shutdown: {e}")
