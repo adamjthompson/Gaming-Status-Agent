@@ -30,7 +30,7 @@ import psutil
 import gsa_ubisoft
 import gsa_server
  
-GSA_VERSION = "1.7.4"
+GSA_VERSION = "1.7.5"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -2930,6 +2930,8 @@ def build_diagnostic_report():
     out.append(f"  Install from app : {'yes' if can_install else 'no, ' + why_not}")
     if can_install:
         out.append(f"  Auto-install     : {'on' if auto_install_checked() else 'off'}")
+    if info["waiting"]:
+        out.append("  Install          : waiting for the current game to end")
 
     section("PLATFORMS")
     out.append("  Change these from the tray icon under \"Platforms\".")
@@ -3255,11 +3257,12 @@ RELEASE_TAG_RE = re.compile(r"^[0-9A-Za-z.\-]{1,64}$")
 UPDATE_LOCK = threading.Lock()
 # What the tray, Home Assistant and diagnostics show. last_check is the last
 # successful check, last_attempt the last try; both are wall-clock epochs.
-# installing is True while an update is being downloaded or waits for a game
-# to end; Home Assistant shows it as in progress.
+# installing is True while an update is being downloaded and put in place;
+# Home Assistant shows it as in progress. waiting is True while a requested
+# install is held until the current game ends.
 UPDATE_INFO = {"latest": "", "tag": "", "available": False,
                "last_check": 0.0, "last_attempt": 0.0, "error": "",
-               "installing": False}
+               "installing": False, "waiting": False}
 update_checker = None
 tray_icon = None
 
@@ -3366,6 +3369,10 @@ def get_update_state_topic():
     return f"homeassistant/update/gsa_{PROFILE_SANITIZED}/state"
 
 
+# Shown on Home Assistant's update entity while an install is held.
+WAITING_SUMMARY = "The update installs when the current game ends."
+
+
 def _update_state_payload():
     payload = {"installed_version": GSA_VERSION, "title": UPDATE_TITLE}
     with UPDATE_LOCK:
@@ -3380,6 +3387,7 @@ def _update_state_payload():
     if self_update_supported():
         with UPDATE_LOCK:
             payload["in_progress"] = UPDATE_INFO["installing"]
+            payload["release_summary"] = WAITING_SUMMARY if UPDATE_INFO["waiting"] else ""
     return payload
 
 
@@ -3544,7 +3552,8 @@ class UpdateChecker(threading.Thread):
             return
         with UPDATE_LOCK:
             latest = UPDATE_INFO["latest"]
-            pending = UPDATE_INFO["available"] and not UPDATE_INFO["installing"]
+            pending = (UPDATE_INFO["available"] and not UPDATE_INFO["installing"]
+                       and not UPDATE_INFO["waiting"])
         if not pending or latest in self._auto_tried:
             return
         self._auto_tried.add(latest)
@@ -3620,6 +3629,8 @@ def update_status_text(item=None):
         info = dict(UPDATE_INFO)
     if info.get("installing"):
         return f"Installing version {info['latest']}..."
+    if info.get("waiting"):
+        return f"Version {info['latest']} installs when the game ends"
     if info["available"]:
         return f"Version {GSA_VERSION} ({info['latest']} available)"
     if info["last_check"]:
@@ -3660,6 +3671,9 @@ IDLE_RECHECK_SECONDS = 30
 # Held from the start of an install until this copy exits (or the install
 # fails), so a second request can't start another one.
 INSTALL_LOCK = threading.Lock()
+# Set when someone at the PC chooses Install Update while an install is waiting
+# for a game to end: it then goes ahead without waiting.
+INSTALL_NOW = threading.Event()
 _SELF_UPDATE_SUPPORT = None
 
 
@@ -3753,17 +3767,24 @@ def _game_running():
 
 
 def _wait_until_idle():
-    """Hold an install from Home Assistant until no game is being tracked, so a
-    remote update never cuts a play session short."""
-    if _game_running():
-        debug_log("Update will install once the current game ends.")
-        while _game_running():
-            time.sleep(IDLE_RECHECK_SECONDS)
+    """Hold an install nobody at the PC asked for until no game is being
+    tracked, so a remote update never cuts a play session short.
+
+    Home Assistant shows a normal update with a note meanwhile, not one in
+    progress, which would look stuck, and would stay that way if the PC were
+    turned off.
+    """
+    if INSTALL_NOW.is_set() or not _game_running():
+        return
+    debug_log("Update will install once the current game ends.")
+    _set_install_state(waiting=True)
+    while _game_running() and not INSTALL_NOW.wait(IDLE_RECHECK_SECONDS):
+        pass
 
 
-def _set_installing(flag):
+def _set_install_state(installing=False, waiting=False):
     with UPDATE_LOCK:
-        UPDATE_INFO["installing"] = flag
+        UPDATE_INFO.update(installing=installing, waiting=waiting)
     _publish_raw(get_update_state_topic(), json.dumps(_update_state_payload()))
     refresh_tray_menu()
 
@@ -3829,10 +3850,10 @@ def _swap_and_restart(new_path, latest):
 def _install_worker(source):
     new_path = sys.executable + ".new"
     try:
-        _set_installing(True)
         # Nobody may be at the PC for these, so they wait for idle.
         if source != "tray":
             _wait_until_idle()
+        _set_install_state(installing=True)
         # Always the latest release's own version and hash; nothing about what
         # to install comes from the request itself.
         latest, tag, sha256, size = fetch_install_info()
@@ -3843,13 +3864,16 @@ def _install_worker(source):
         if source != "tray":
             # A game may have started during the download.
             _wait_until_idle()
+            _set_install_state(installing=True)
         _swap_and_restart(new_path, latest)
     except Exception as e:
         _remove_quietly(new_path)
         debug_log(f"Update install failed: {e}")
         with UPDATE_LOCK:
             UPDATE_INFO["error"] = f"Install failed: {e}"[:200]
-        _set_installing(False)
+        _set_install_state()
+        if INSTALL_NOW.is_set():
+            source = "tray"  # Someone at the PC took it over; tell them.
         INSTALL_LOCK.release()
         if source == "tray":
             reason = str(e)
@@ -3860,10 +3884,19 @@ def _install_worker(source):
 
 
 def start_install(source):
-    """Install the latest release in the background. False if one is running."""
+    """Install the latest release in the background. False if one is running.
+    From the tray, an install that's waiting for a game to end starts now."""
     if not INSTALL_LOCK.acquire(blocking=False):
-        debug_log("An update is already being installed.")
+        with UPDATE_LOCK:
+            waiting = UPDATE_INFO["waiting"]
+        if waiting and source == "tray":
+            debug_log("Installing now instead of waiting for the game to end.")
+            INSTALL_NOW.set()
+            return True
+        debug_log("An update is already waiting to install." if waiting
+                  else "An update is already being installed.")
         return False
+    INSTALL_NOW.clear()
     threading.Thread(target=_install_worker, args=(source,), daemon=True,
                      name="UpdateInstaller").start()
     return True
