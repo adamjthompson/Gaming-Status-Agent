@@ -242,8 +242,13 @@ it.
 
 From the tray, it asks first. A game you're playing at that moment shows up as
 a new session after the restart. From Home Assistant there's nobody to ask, so
-it waits until no game is being tracked, and Home Assistant shows the update as
-in progress meanwhile.
+it waits until no game is being tracked. Meanwhile the update's details in Home
+Assistant say that it installs when the current game ends, and it shows as in
+progress only once the download starts. To install without waiting, choose
+**Updates → Install Update x.y.z** in the tray menu.
+
+If the PC is turned off or the agent is closed while it waits, the request is
+dropped. Select **Install** again once the agent is running.
 
 ### Installing updates automatically
 
