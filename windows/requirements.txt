@@ -1,7 +1,7 @@
 # Gaming Status Agent — Windows only (uses winreg, ctypes.windll, DPAPI).
 # Pinned to major versions so a fresh build cannot pick up a breaking API change.
 
-paho-mqtt>=2.0,<3.0
+paho-mqtt>=2.2.0,<3.0
 watchdog>=4.0,<7.0
 pystray>=0.19,<1.0
 Pillow>=10.0,<12.0
