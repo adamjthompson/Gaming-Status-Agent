@@ -138,10 +138,9 @@ def _cemu_title(title):
     # [Online] Splatoon [US v272]
     if title != "Cemu" and not title.startswith("Cemu "):
         return OTHER
-    if title.endswith(" - Loading..."):
-        return UNNAMED
-    if " - FPS: " not in title:
+    if " - " not in title:
         return IDLE
+    # "Cemu 2.6 - loading..." has no TitleId either.
     match = re.search(r'\[TitleId: [^\]]*\](?:\s*\[[^\]]*\])*\s*(.*)$', title)
     name = re.sub(r'\s*\[[^\[\]]*\]$', "", match.group(1)).strip() if match else ""
     return Named(name) if name and name != "Unknown Game" else UNNAMED
@@ -561,11 +560,12 @@ def is_windows_emulator(label, exe):
         prefix and exe.startswith(prefix) and exe.endswith(".exe"))
 
 
-def is_linux_emulator(label, name, cmdline):
+def is_linux_emulator(label, name, cmdline, exe=""):
     """True if this process is the emulator. The program's own path is checked
-    too, because Linux cuts process names off at 15 characters."""
+    too: Linux cuts process names off at 15 characters, and some AppImages
+    run as "AppRun", a link to the real program."""
     program = _split(cmdline[0])[-1:] if cmdline else []
-    for candidate in [name, *program]:
+    for candidate in [name, *program, *_split(exe or "")[-1:]]:
         candidate = str(candidate).lower()
         if candidate.startswith(_NOT_EMULATORS):
             return False
@@ -642,10 +642,10 @@ def find_windows_game(label, windows, snapshot, cmdline_of, max_len=250):
 def find_linux_game(label, snapshot, max_len=250):
     """The game an emulator was started with on Linux, or None.
 
-    snapshot: pid -> {"name", "cmdline"}.
+    snapshot: pid -> {"name", "cmdline", "exe"}.
     """
     for info in snapshot.values():
-        if is_linux_emulator(label, info["name"], info["cmdline"]):
+        if is_linux_emulator(label, info["name"], info["cmdline"], info["exe"]):
             game = game_from_command_line(label, info["cmdline"])
             if game:
                 return _found(label, game, max_len)

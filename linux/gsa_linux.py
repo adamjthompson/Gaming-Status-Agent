@@ -1041,7 +1041,10 @@ def retroarch_query(port):
 
 
 def retroarch_running(snapshot):
-    return any(info["name"].startswith(RETROARCH_PROCS) for info in snapshot.values())
+    # Some AppImages run as "AppRun", a link to the real program.
+    return any(info["name"].startswith(RETROARCH_PROCS)
+               or os.path.basename(info["exe"]).lower().startswith(RETROARCH_PROCS)
+               for info in snapshot.values())
 
 
 def find_retroarch_game(snapshot):
@@ -1190,8 +1193,10 @@ def snapshot_processes():
 
     Empty when every platform is switched off, since nothing would read it.
     A process's exe is read only while a Heroic platform is on: Heroic's
-    install-folder match is the only detector that uses it, and reading it
-    for another user's or the kernel's processes fails one process at a time.
+    install-folder match is the only detector that needs everyone's, and
+    reading it for another user's or the kernel's processes fails one process
+    at a time. An AppImage that runs as "AppRun" or "AppRun.wrapped" is the
+    exception: its exe is the only thing that names the program.
     """
     snapshot = {}
     if not any(platform_enabled(name) for name in PLATFORM_ORDER):
@@ -1201,9 +1206,16 @@ def snapshot_processes():
         attrs.append('exe')
     for proc in psutil.process_iter(attrs):
         info = proc.info
+        name = (info.get('name') or "").lower()
+        exe = info.get('exe') or ""
+        if name.startswith("apprun") and not exe:
+            try:
+                exe = proc.exe()
+            except (psutil.Error, OSError):
+                pass
         snapshot[info['pid']] = {
-            "name": (info.get('name') or "").lower(),
-            "exe": info.get('exe') or "",
+            "name": name,
+            "exe": exe,
             "cmdline": [a for a in (info.get('cmdline') or []) if isinstance(a, str)],
             "ppid": info.get('ppid') or 0,
             "created": info.get('create_time') or 0,
@@ -2333,7 +2345,7 @@ def build_diagnostic_report():
     running = {LAUNCHER_PROCESSES[i["name"]] for i in snapshot.values()
                if i["name"] in LAUNCHER_PROCESSES}
     running.update(label for label in gsa_emulators.LINUX_EMULATORS
-                   if any(gsa_emulators.is_linux_emulator(label, i["name"], i["cmdline"])
+                   if any(gsa_emulators.is_linux_emulator(label, i["name"], i["cmdline"], i["exe"])
                           for i in snapshot.values()))
     running = sorted(running, key=str.lower)
     out.append(f"Launchers running: {', '.join(running) or 'none'}")
