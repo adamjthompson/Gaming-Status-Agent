@@ -31,6 +31,14 @@ The workflow also attaches `versions.json`, which records the tag, both app vers
 
 It also attaches `GamingStatusAgent-third-party-licenses.txt`, the license notices for everything bundled inside the exe (see [License](https://github.com/adamjthompson/Gaming-Status-Agent#license)).
 
+A tag with a letter at the end, such as `2026.12.11a`, makes a pre-release. The update check skips those, so nobody gets one automatically.
+
+Last, the workflow signs a record that it built the exe and the Linux archive. Anyone can check a download with the GitHub CLI:
+
+```
+gh attestation verify GamingStatusAgent.exe --repo adamjthompson/Gaming-Status-Agent
+```
+
 Exes are never committed to the repository (`*.exe` is gitignored). Use `build.bat` for local testing; releases come from the workflow.
 
 Anyone sending a bug report will be quoting that version back to you: the diagnostics report is headed `Gaming Status Agent 1.1.0 diagnostics`, and `gsa_debug.log` opens each run with `=== GAMING STATUS AGENT 1.1.0 LAUNCHED ===`.

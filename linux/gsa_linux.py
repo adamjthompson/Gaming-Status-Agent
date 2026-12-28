@@ -1104,6 +1104,21 @@ def console_for(launcher, game_title):
 
 
 # --- CUSTOM ---
+# The same windows the Windows agent leaves out: a page about a game isn't the
+# game.
+BROWSER_SUFFIXES = (
+    " - google chrome", " - chromium", " - mozilla firefox", " - microsoft edge",
+    " - brave", " - opera", " - vivaldi", " - youtube", " - discord"
+)
+
+
+def is_browser_title(title):
+    """Whether a window title is a web page's or a Discord channel's. Firefox
+    puts an em dash before its name, and Edge a zero-width space inside its."""
+    plain = title.lower().replace("\u2014", "-").replace("\u200b", "").rstrip()
+    return plain.endswith(BROWSER_SUFFIXES)
+
+
 # Window titles are reused for this long: listing them starts a wmctrl process,
 # which every poll (5 s by default) was too often for a check that rarely
 # changes. A title rule can therefore take up to this long longer to notice a
@@ -1176,7 +1191,7 @@ def find_custom_game(snapshot):
     running = running_exe_names(snapshot)
     titles = None
     if any(g.get("type") == "Window Title" for g in games):
-        titles = get_window_titles() or []
+        titles = [t for t in get_window_titles() or [] if not is_browser_title(t)]
     for game in games:
         try:
             match = match_custom_game(game, running, titles)
@@ -1546,7 +1561,9 @@ def fetch_latest_version():
         UPDATE_MANIFEST_URL,
         headers={'User-Agent': f'Gaming-Status-Agent/{current_version()}'}
     )
-    with urllib.request.urlopen(req, timeout=10) as response:
+    # The Steam Deck plugin's Python may not find the system's certificates.
+    with urllib.request.urlopen(req, timeout=10,
+                                context=gsa_server.ssl_context()) as response:
         content = response.read(MAX_MANIFEST_BYTES + 1)
     if len(content) > MAX_MANIFEST_BYTES:
         raise ValueError("versions.json exceeds size limit")
@@ -2232,7 +2249,11 @@ def _configure_and_connect(client):
 
     if CONFIG.get("MQTT_TLS"):
         try:
-            client.tls_set(ca_certs=CONFIG.get("MQTT_CA_CERT", "").strip() or None)
+            ca_cert = CONFIG.get("MQTT_CA_CERT", "").strip()
+            if ca_cert:
+                client.tls_set(ca_certs=ca_cert)
+            else:
+                client.tls_set_context(gsa_server.ssl_context())
             debug_log("MQTT TLS enabled.")
         except Exception as e:
             # Connecting anyway would send the login unencrypted to a broker

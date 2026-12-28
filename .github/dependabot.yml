@@ -6,3 +6,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # Dependabot can't read windows/requirements-release.lock, which is what
+  # releases are built from: regenerate it as described at its top.
+  - package-ecosystem: pip
+    directories:
+      - /windows
+      - /linux
+      - /tests
+    schedule:
+      interval: monthly
