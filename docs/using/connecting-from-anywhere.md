@@ -23,6 +23,9 @@ The agent uses your MQTT broker or the server, never both. Switching keeps the s
 
 *(Optional)* If the server is on your home network, enter its local address too, for example `http://192.168.1.24:8765`. The agent tries it first and uses the public address when it can't reach it, so it keeps reporting through an internet outage at home. While away, it checks every few minutes whether it's home again. A local `http://` address isn't encrypted, so the agent's device key crosses your home network in the clear, as an MQTT password does without TLS.
 
+!!! warning "Computers that travel"
+    The agent also tries this address on other networks. If it starts with `http://`, a device on that network that uses the same address could receive the agent's device key, and then report games as this computer. For a laptop or a handheld that you take with you, use an `https://` address or leave **Address at Home** empty. If you think a key was exposed, revoke the device in the Server's web UI and pair it again.
+
 ## Forget Pairing
 
 **Forget Pairing** removes the device key from this computer. The server's owner can also revoke the device at any time. Either way, you'll need a new invite to connect through the server again.

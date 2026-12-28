@@ -17,6 +17,8 @@ Match games Gaming Status Agent doesn't detect on its own, by executable or wind
 | **Target Value** | The program's file name, such as `game.exe`, or the window's title. Capitalization doesn't matter |
 | **Window Match Rule** | For **Window Title** only: **Starts With**, **Exact Match**, or **Contains** |
 
+Window-title rules skip web browser and Discord windows, so a page about a game doesn't count as playing it.
+
 On Linux, window-title rules need an X11 session. See [What It Detects](../getting-started/linux.md#what-it-detects).
 
 ## In the Config File

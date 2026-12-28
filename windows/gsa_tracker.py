@@ -77,6 +77,12 @@ EPIC_GAMES = {}
 # against the poller several times a second.
 UBISOFT_LOCK = threading.Lock()
 UBISOFT_GAME = None
+# Ubisoft Connect stays open for as long as a game does. When it has been gone
+# this many polls in a row (it can restart itself), its log will never say the
+# game ended, so the game is dropped.
+UBISOFT_CLIENT_EXES = {"upc.exe", "ubisoftconnect.exe"}
+UBISOFT_GONE_POLLS = 3
+_UBISOFT_GONE = [0]
 
 # Installed GOG games, read from the registry at startup:
 # GOG_BY_PATH maps a normalised full executable path -> game name (exact, used
@@ -99,6 +105,10 @@ BATTLENET_BY_DIR = {}
 # registry signal resolves through.
 STEAM_BY_DIR = {}
 STEAM_BY_APPID = {}
+# appid -> when its name was last looked for and not found (time.monotonic()).
+STEAM_MISSES = {}
+STEAM_MISS_RESCAN_SECONDS = 300
+STEAM_MAX_STORE_APPID = 2**31 - 1
 
 # Installed Xbox / Microsoft Store games: normalised package root -> name.
 XBOX_BY_DIR = {}
@@ -513,6 +523,13 @@ BROWSER_SUFFIXES = (
     " - google chrome", " - mozilla firefox", " - microsoft edge",
     " - brave", " - opera", " - vivaldi", " - youtube", " - discord"
 )
+
+
+def is_browser_title(title):
+    """Whether a window title is a web page's or a Discord channel's. Firefox
+    puts an em dash before its name, and Edge a zero-width space inside its."""
+    plain = title.lower().replace("\u2014", "-").replace("\u200b", "").rstrip()
+    return plain.endswith(BROWSER_SUFFIXES)
 
 # Top-level windows that carry a title but are never what a person is looking
 # at. D3DProxyWindow is created by the Direct3D runtime and sits alongside the
@@ -1146,6 +1163,29 @@ def get_steam_mapping():
     return by_dir, by_appid
 
 
+def steam_app_name(appid):
+    """The name of a running Steam game. One installed since startup isn't in
+    the list yet, so the manifests are read again, at most every few minutes
+    for the same game: Steam may still be writing it."""
+    global STEAM_BY_DIR, STEAM_BY_APPID
+    name = STEAM_BY_APPID.get(appid)
+    if name:
+        return name
+    # A shortcut added by hand has an ID above any store game's, and never has
+    # a manifest.
+    if appid.isdigit() and int(appid) <= STEAM_MAX_STORE_APPID:
+        last_miss = STEAM_MISSES.get(appid)
+        if last_miss is None or time.monotonic() - last_miss >= STEAM_MISS_RESCAN_SECONDS:
+            STEAM_BY_DIR, STEAM_BY_APPID = get_steam_mapping()
+            name = STEAM_BY_APPID.get(appid)
+            if name:
+                STEAM_MISSES.pop(appid, None)
+                debug_log(f"Steam app {appid} was installed since startup: {name}")
+                return name
+            STEAM_MISSES[appid] = time.monotonic()
+    return f"Steam App {appid}"
+
+
 def find_steam_running_game():
     """Name of the Steam game Steam itself reports as running, or None.
 
@@ -1163,7 +1203,7 @@ def find_steam_running_game():
     if running_appid is not None:
         # Present means authoritative: 0 is Steam saying nothing is running.
         if running_appid and running_appid != "0":
-            return STEAM_BY_APPID.get(running_appid) or f"Steam App {running_appid}"
+            return steam_app_name(running_appid)
         return None
 
     # RunningAppID is not written by every client build, so fall back to the
@@ -1175,10 +1215,8 @@ def find_steam_running_game():
         try:
             if _reg_value(sub, "Running") not in ("1", "True"):
                 continue
-            name = _reg_value(sub, "Name") or STEAM_BY_APPID.get(appid.strip())
-            if name:
-                return name[:MAX_TITLE_LEN]
-            return f"Steam App {appid.strip()}"
+            name = _reg_value(sub, "Name") or steam_app_name(appid.strip())
+            return name[:MAX_TITLE_LEN]
         except Exception:
             continue
     return None
@@ -1823,6 +1861,23 @@ def set_ubisoft_game(game):
         UBISOFT_GAME = game
 
 
+def reconcile_ubisoft_game(running_exes):
+    """Drop the Ubisoft game once Ubisoft Connect has closed, which happens
+    without a line in its log when it crashes or is ended in Task Manager."""
+    if not running_exes or UBISOFT_CLIENT_EXES & running_exes or not ubisoft_active_title():
+        # An empty list means the processes couldn't be read this time.
+        _UBISOFT_GONE[0] = 0
+        return
+    _UBISOFT_GONE[0] += 1
+    if _UBISOFT_GONE[0] < UBISOFT_GONE_POLLS:
+        return
+    _UBISOFT_GONE[0] = 0
+    debug_log(f"Ubisoft Connect has closed; dropping {ubisoft_active_title()}")
+    set_ubisoft_game(None)
+    if ubisoft_reporter:
+        ubisoft_reporter.mark_dirty()
+
+
 def ubisoft_active_title():
     with UBISOFT_LOCK:
         return UBISOFT_GAME["title"] if UBISOFT_GAME else None
@@ -1864,7 +1919,11 @@ class GameLogHandler(FileSystemEventHandler):
             for k, v in (games_mapping or {}).items()
         }
         self.last_position = 0
-        self.current_game_id = None
+        # A game that was running before Save & Apply is still this handler's to
+        # end.
+        with UBISOFT_LOCK:
+            running = UBISOFT_GAME if launcher_name == "Ubisoft" else None
+        self.current_game_id = running["id"] if running else None
 
         if os.path.exists(self.log_file_path):
             self.last_position = os.path.getsize(self.log_file_path)
@@ -2252,11 +2311,11 @@ def snapshot_processes():
     return snapshot, processes, running_exes
 
 
-# Platforms whose detector needs the process list. Epic needs it to notice a
-# game has exited; the rest match a running process against an install folder
+# Platforms whose detector needs the process list. Epic and Ubisoft need it to
+# notice a game has exited; the rest match a running process against an install folder
 # or executable. Used to decide whether a poll needs to enumerate processes at
 # all, so a machine with everything switched off does no work per tick.
-PROCESS_BACKED_PLATFORMS = ("Epic", "Steam", "GOG", "Battle.net", "Xbox",
+PROCESS_BACKED_PLATFORMS = ("Epic", "Ubisoft", "Steam", "GOG", "Battle.net", "Xbox",
                             "Riot Games", "HoYoverse", "Minecraft", "Roblox",
                             "Rockstar Games", "PCSX2", "RPCS3", "RetroArch", "Custom")
 
@@ -2712,7 +2771,7 @@ class CustomGameTracker(threading.Thread):
         if windows and (ACTIVE_LAUNCHERS or epic_enabled):
             for win in windows:
                 title = win["title"]
-                if title.lower().endswith(BROWSER_SUFFIXES):
+                if is_browser_title(title):
                     continue
                 if win["pid"] <= 0:
                     continue
@@ -2738,7 +2797,7 @@ class CustomGameTracker(threading.Thread):
         if not found_game and custom_games:
             filtered_titles = [
                 w["title"].lower() for w in windows
-                if not w["title"].lower().endswith(BROWSER_SUFFIXES)
+                if not is_browser_title(w["title"])
             ]
 
             for game in custom_games:
@@ -2757,6 +2816,8 @@ class CustomGameTracker(threading.Thread):
         if epic_enabled:
             reconcile_epic_games(running_exes, epic_window_alive)
             epic_title = epic_active_title()
+        if platform_enabled("Ubisoft"):
+            reconcile_ubisoft_game(running_exes)
 
         # 4. Installed games from each platform's own database, matched by the
         # running process. Each source is skipped when its platform is off.
@@ -2856,8 +2917,11 @@ def _mask_home(path):
     return path
 
 
-def build_diagnostic_report():
+def build_diagnostic_report(remote=False):
     """A plain-text snapshot of what detection currently sees.
+
+    A remote report leaves this computer without anyone here reading it first,
+    so it has the title of a window only when a launcher was found behind it.
 
     Read-only: it never mutates EPIC_GAMES or publishes anything, so running it
     cannot itself change the sensor. The MQTT password and the Gaming Status
@@ -3040,7 +3104,7 @@ def build_diagnostic_report():
         # out; only possible games show their title.
         note = ""
         hide_title = True
-        if title.lower().endswith(BROWSER_SUFFIXES):
+        if is_browser_title(title):
             note = "skipped: browser/Discord-like title"
         elif own_exe in IGNORE_EXES:
             note = "skipped: launcher or helper process, not a game"
@@ -3056,9 +3120,12 @@ def build_diagnostic_report():
                 note = f"skipped: descends from {excluded[0]} (deliberately excluded)"
             elif off:
                 note = f"skipped: {off[0]} is switched off in Platforms"
+            if remote:
+                hide_title = True
 
         out.append("")
-        out.append(f"  title  : {'<hidden: not a game window>' if hide_title else title[:64]}")
+        hidden = "<hidden: no launcher found>" if remote else "<hidden: not a game window>"
+        out.append(f"  title  : {hidden if hide_title else title[:64]}")
         out.append(f"  pid    : {pid}   exe: {own_exe}   size: {win.get('area', 0):,} px")
         out.append(f"  parents: {' -> '.join(chain) if chain else '<none / chain broken>'}")
         try:
@@ -3081,7 +3148,7 @@ def build_diagnostic_report():
     candidates = []
     for win in windows:
         title = win["title"]
-        if title.lower().endswith(BROWSER_SUFFIXES) or win["pid"] <= 0:
+        if is_browser_title(title) or win["pid"] <= 0:
             continue
         launcher = find_launcher_ancestor(win["pid"], snapshot)
         if launcher:
@@ -3979,7 +4046,7 @@ def _send_diagnostics_reply(request_id, **fields):
 
 def _build_diagnostics_reply(request_id):
     try:
-        report = build_diagnostic_report()
+        report = build_diagnostic_report(remote=True)
     except Exception as e:
         report = f"Diagnostics failed: {e}"
     finally:
@@ -4185,7 +4252,9 @@ def _on_disconnect(mqtt_client, userdata, *args):
         debug_log(f"MQTT connection lost ({rc}); paho will retry automatically.")
 
 
-def stop_services():
+def stop_services(restarting=False):
+    """Stop everything. When restarting, the running Epic and Ubisoft games are
+    kept: their logs announced them once, and won't again."""
     global client, observer, custom_tracker, ubisoft_reporter
     debug_log("Stopping all background services...")
 
@@ -4207,10 +4276,13 @@ def stop_services():
             pass
         observer = None
 
-    # Fresh handlers are built on restart; stale entries would resurrect games.
-    with EPIC_LOCK:
-        EPIC_GAMES.clear()
-    set_ubisoft_game(None)
+    # One that closes in between is dropped by the new poller, which checks
+    # that each game is still running.
+    if not restarting or not platform_enabled("Epic"):
+        with EPIC_LOCK:
+            EPIC_GAMES.clear()
+    if not restarting or not platform_enabled("Ubisoft"):
+        set_ubisoft_game(None)
 
     if client:
         try:
@@ -4441,7 +4513,7 @@ def restart_services():
     def worker():
         with RESTART_LOCK:
             try:
-                stop_services()
+                stop_services(restarting=True)
                 start_services()
             except Exception as e:
                 debug_log(f"Restart failed: {e}")
