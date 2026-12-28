@@ -1,2 +1,2 @@
-pytest==9.0.2
+pytest==9.2.0
 -r ../windows/requirements.txt
