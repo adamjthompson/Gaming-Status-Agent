@@ -9,4 +9,4 @@ websockets>=14.0,<16.0
 pystray>=0.19,<1.0
 Pillow>=10.0,<12.0
 # Optional: stores the MQTT password in the desktop keyring instead of the config file.
-keyring>=24.0
+keyring>=25.7.0
