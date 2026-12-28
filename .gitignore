@@ -44,3 +44,12 @@ desktop.ini
 *.exe
 version_info.txt
 gsa_ubi_icons.json
+
+# Built documentation
+/site/
+
+# Built documentation
+/site/
+
+# Built documentation
+/site/

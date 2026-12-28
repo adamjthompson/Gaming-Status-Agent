@@ -1,0 +1,79 @@
+site_name: Gaming Status Agent
+site_description: Reports the PC game you are playing to Home Assistant
+site_url: https://adamjthompson.github.io/Gaming-Status-Agent/
+repo_url: https://github.com/adamjthompson/Gaming-Status-Agent
+repo_name: adamjthompson/Gaming-Status-Agent
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  logo: assets/logo.png
+  favicon: assets/logo.png
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+
+# Broken links and #anchors are warnings, which --strict (CI and deploy)
+# turns into build failures.
+validation:
+  links:
+    anchors: warn
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Requirements: getting-started/requirements.md
+      - Install on Windows: getting-started/windows.md
+      - Install on Linux: getting-started/linux.md
+      - Setup Wizard: getting-started/setup-wizard.md
+  - Using the Agent:
+      - Tray Menu: using/tray-menu.md
+      - Platforms: using/platforms.md
+      - Emulators: using/emulators.md
+      - Custom Games: using/custom-games.md
+      - Connecting from Anywhere: using/connecting-from-anywhere.md
+      - Updates: using/updates.md
+      - Ubisoft Achievements: using/ubisoft.md
+      - More Than One Computer: using/more-than-one-computer.md
+  - Reference:
+      - Sensor: reference/sensor.md
+      - How Detection Works: reference/how-detection-works.md
+      - Config File: reference/config-file.md
+      - Privacy: reference/privacy.md
+  - Troubleshooting: troubleshooting.md
+  - Development:
+      - Building: development/building.md
+      - Releasing: development/releasing.md
+  - Other Projects: https://adamjthompson.github.io/Gaming-Status/getting-started/how-it-fits-together/
