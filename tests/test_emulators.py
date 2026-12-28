@@ -32,8 +32,9 @@ def on_windows(label, *titles, args=()):
     return emu.find_windows_game(label, windows, snapshot, lambda pid: [EXES[label], *args])
 
 
-def on_linux(label, *cmdline, name=None):
-    process = {"name": name or cmdline[0].rsplit("/", 1)[-1][:15], "cmdline": list(cmdline)}
+def on_linux(label, *cmdline, name=None, exe=""):
+    process = {"name": name or cmdline[0].rsplit("/", 1)[-1][:15], "cmdline": list(cmdline),
+               "exe": exe}
     return emu.find_linux_game(label, {7: process})
 
 
@@ -105,7 +106,7 @@ def test_an_idle_window_means_the_game_was_closed(label, window):
 @pytest.mark.parametrize(("label", "window", "args"), [
     ("Dolphin", "Dolphin 2412 | JIT64 DC | Vulkan | HLE", ["-b", "-e", "D:\\Wii\\Okami (USA).wbfs"]),
     ("Dolphin", "Dolphin 2412 | JIT64 DC | Vulkan | HLE | ROWE08", ["-e", "D:\\Wii\\Okami.rvz"]),
-    ("Cemu", "Cemu 2.4 - Loading...", ["-g", "D:\\WiiU\\Okami.wua"]),
+    ("Cemu", "Cemu 2.6 - loading...", ["-g", "D:\\WiiU\\Okami.wua"]),
     ("Cemu", "Cemu 2.4 - FPS: 1.00 [Vulkan] [GPU] [TitleId: 00050000-101c9400] Unknown Game",
      ["-f", "-g", "D:\\WiiU\\Okami.wua"]),
     ("melonDS", "[60/60] melonDS 1.0", ["D:\\DS\\Okami.nds"]),
@@ -198,6 +199,14 @@ def test_what_is_not_a_named_game_is_left_out(label, cmdline):
 def test_a_name_cut_short_by_linux_still_matches():
     assert on_linux("Cemu", "/app/bin/Cemu_relwithdebinfo", "-g", "/roms/Okami.wua",
                     name="Cemu_relwithdeb") == "Okami"
+
+
+def test_an_appimage_that_runs_as_apprun_still_matches():
+    # As mGBA's and DuckStation's do.
+    assert on_linux("mGBA", "/tmp/.mount_mGBA/AppRun", "/roms/Okami.gba",
+                    exe="/tmp/.mount_mGBA/usr/bin/mgba-qt") == "Okami"
+    assert on_linux("mGBA", "/tmp/.mount_x/AppRun", "/roms/Okami.gba",
+                    exe="/tmp/.mount_x/usr/bin/other") is None
 
 
 # --- Names and consoles inside the files ---
@@ -293,3 +302,28 @@ def test_the_linux_agent_reports_an_emulator(monkeypatch):
                     "exe": "", "ppid": 1, "created": 5.0}}
     assert gsa_linux.resolve_sources(snapshot) == [("PPSSPP", "Lumines")]
     assert gsa_linux.console_for("PPSSPP", "Lumines") == "PSP"
+
+
+@pytest.mark.parametrize("name", ["AppRun", "AppRun.wrapped"])
+def test_the_linux_agent_reads_what_an_apprun_really_is(monkeypatch, name):
+    # With Heroic off, no other process's program path is read.
+    for label, key in gsa_linux.PLATFORM_ENABLE_KEYS.items():
+        monkeypatch.setitem(gsa_linux.CONFIG, key, label == "DuckStation")
+    asked = []
+
+    class Process:
+        def __init__(self, pid, name, cmdline, exe):
+            self.info = {"pid": pid, "ppid": 1, "name": name, "cmdline": cmdline,
+                         "create_time": 5.0}
+            self._exe = exe
+
+        def exe(self):
+            asked.append(self.info["name"])
+            return self._exe
+
+    monkeypatch.setattr(gsa_linux.psutil, "process_iter", lambda attrs: [
+        Process(6, "bash", ["bash"], "/bin/bash"),
+        Process(7, name, ["/tmp/.mount_x/" + name, "/roms/Okami.chd"],
+                "/tmp/.mount_x/usr/bin/duckstation-qt")])
+    assert gsa_linux.resolve_sources(gsa_linux.snapshot_processes()) == [("DuckStation", "Okami")]
+    assert asked == [name]
