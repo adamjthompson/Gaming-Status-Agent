@@ -46,7 +46,7 @@ import gsa_emulators
 import gsa_server
 from gsa_emulators import clean_rom_title
 
-GSA_VERSION = "1.4.4"
+GSA_VERSION = "1.5.0"
 
 # --- GLOBALS & PATHS ---
 client = None
