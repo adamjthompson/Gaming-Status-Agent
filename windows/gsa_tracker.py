@@ -28,7 +28,9 @@ from PIL import Image, ImageDraw
 import psutil
 
 import gsa_ubisoft
+import gsa_emulators
 import gsa_server
+from gsa_emulators import clean_rom_title
  
 GSA_VERSION = "1.7.5"
 
@@ -248,6 +250,9 @@ DEFAULT_CONFIG = {
     # in RetroArch. The UDP port must match RetroArch's network_cmd_port.
     "ENABLE_RETROARCH": False,
     "RETROARCH_CMD_PORT": 55355,
+    # The emulators in gsa_emulators.py (ENABLE_DOLPHIN and so on), all off
+    # until asked for.
+    **{key: False for key in gsa_emulators.ENABLE_KEYS.values()},
     "MQTT_BROKER": "192.168.1.xxx",
     "MQTT_PORT": 1883,
     # Blank so a broker that allows anonymous access connects on first run.
@@ -328,21 +333,21 @@ PLATFORM_ENABLE_KEYS = {
     "PCSX2": "ENABLE_PCSX2",
     "RPCS3": "ENABLE_RPCS3",
     "RetroArch": "ENABLE_RETROARCH",
+    **gsa_emulators.ENABLE_KEYS,
     "Custom": "ENABLE_CUSTOM"
 }
 
 # Display order for the Platforms and Gamertags windows, diagnostics and the
 # log: alphabetical, so a platform is easy to find, with Custom last as the
 # catch-all. Detection priority is set separately, in resolve_named_sources().
-PLATFORM_ORDER = ("Amazon Games", "Battle.net", "EA", "Epic", "GOG",
-                  "HoYoverse", "Minecraft", "PCSX2", "Playnite", "Riot Games",
-                  "RetroArch", "Roblox", "Rockstar Games", "RPCS3", "Steam", "Ubisoft",
-                  "Xbox", "Custom")
+PLATFORM_ORDER = (*sorted((name for name in PLATFORM_ENABLE_KEYS if name != "Custom"),
+                          key=str.lower), "Custom")
 
 # Shown after a platform's name wherever platforms are listed.
 PLATFORM_NOTES = {"PCSX2": "needs PINE enabled in PCSX2",
                   "RPCS3": "experimental; needs IPC enabled in RPCS3",
-                  "RetroArch": "needs Network Commands enabled in RetroArch"}
+                  "RetroArch": "needs Network Commands enabled in RetroArch",
+                  **gsa_emulators.WINDOWS_NOTES}
 
 
 def platform_enabled(launcher_name):
@@ -2317,7 +2322,8 @@ def snapshot_processes():
 # all, so a machine with everything switched off does no work per tick.
 PROCESS_BACKED_PLATFORMS = ("Epic", "Ubisoft", "Steam", "GOG", "Battle.net", "Xbox",
                             "Riot Games", "HoYoverse", "Minecraft", "Roblox",
-                            "Rockstar Games", "PCSX2", "RPCS3", "RetroArch", "Custom")
+                            "Rockstar Games", "PCSX2", "RPCS3", "RetroArch",
+                            *gsa_emulators.EMULATORS, "Custom")
 
 
 def poll_work_needed():
@@ -2329,9 +2335,11 @@ def poll_work_needed():
     """
     # Window titles feed the ancestry scan, the Custom window-title rules, and
     # Epic's "is a launcher-descended window still open" liveness check.
-    # Minecraft Java is recognised by its window title.
+    # Minecraft Java is recognised by its window title, and so are the games
+    # of the emulators that can't be asked.
     needs_windows = bool(ACTIVE_LAUNCHERS) or platform_enabled("Custom") \
-        or platform_enabled("Epic") or platform_enabled("Minecraft")
+        or platform_enabled("Epic") or platform_enabled("Minecraft") \
+        or any(platform_enabled(name) for name in gsa_emulators.EMULATORS)
     needs_processes = bool(ACTIVE_LAUNCHERS) or any(
         platform_enabled(name) for name in PROCESS_BACKED_PLATFORMS)
     return needs_windows, needs_processes
@@ -2502,46 +2510,9 @@ RETROARCH_SYSTEMS = {
     "zx_spectrum": "ZX Spectrum",
 }
 
-# Extensions taken off a content name. RetroArch already leaves the extension
-# off, so this only matters for builds that don't; a fixed list keeps names
-# such as "Mr.Do" whole.
-ROM_EXTENSIONS = {
-    "7z", "32x", "a26", "a52", "a78", "bin", "cdi", "chd", "col", "cso", "cue", "fds",
-    "gb", "gba", "gbc", "gcm", "gdi", "gen", "gg", "img", "int", "iso", "j64", "lnx",
-    "m3u", "md", "n64", "nds", "nes", "ngc", "ngp", "pbp", "pce", "rvz", "sfc", "sg",
-    "smc", "smd", "sms", "v64", "vb", "wbfs", "ws", "wsc", "z64", "zip",
-}
-_ROM_TAG_RE = re.compile(r'\s*(\([^()]*\)|\[[^\[\]]*\])\s*$')
-_ROM_ARTICLE_RE = re.compile(r'^(.*\S), (The|A|An)$')
-
 # Game title -> console, for the RetroArch game being published. Kept per
 # title, as GOG_ID_BY_TITLE is, so a republish sends the same console.
 RETROARCH_CONSOLE_BY_TITLE = {}
-
-
-def clean_rom_title(name):
-    """A game title from a ROM file name: "Legend of Zelda, The - A Link to the
-    Past (USA) [!]" -> "The Legend of Zelda - A Link to the Past". Region,
-    revision and dump tags go, so cover art matches and regional copies share
-    one playtime."""
-    raw = str(name or "").strip()
-    title = re.split(r'\.(?:zip|7z)#', raw, flags=re.IGNORECASE)[-1]
-    title = title.replace("\\", "/").rsplit("/", 1)[-1]
-    stem, ext = os.path.splitext(title)
-    if stem and ext[1:].lower() in ROM_EXTENSIONS:
-        title = stem
-    if " " not in title and "_" in title:
-        title = title.replace("_", " ")
-    previous = None
-    while previous != title:
-        previous = title
-        title = _ROM_TAG_RE.sub("", title)
-    head, sep, rest = title.partition(" - ")
-    article = _ROM_ARTICLE_RE.match(head)
-    if article:
-        head = f"{article.group(2)} {article.group(1)}"
-    title = " ".join((head + sep + rest).split())
-    return title or raw
 
 
 def retroarch_console(system_id):
@@ -2617,7 +2588,36 @@ def console_for(launcher, game_title):
     if launcher == "RetroArch":
         return RETROARCH_CONSOLE_BY_TITLE.get(game_title) or "None"
     emu = PINE_EMULATORS.get(launcher)
-    return emu["console"] if emu else "None"
+    if emu:
+        return emu["console"]
+    return gsa_emulators.console_for(launcher, game_title) or "None"
+
+
+# pid -> (created, command line), read once for each emulator that starts.
+_EMULATOR_CMDLINES = {}
+
+
+def emulator_cmdline(pid, snapshot):
+    """An emulator's command line, or [] if Windows won't show it, as when it
+    runs as administrator."""
+    created = snapshot[pid][2]
+    cached = _EMULATOR_CMDLINES.get(pid)
+    if cached and cached[0] == created:
+        return cached[1]
+    try:
+        cmdline = psutil.Process(pid).cmdline()
+    except (psutil.Error, OSError):
+        return []
+    if len(_EMULATOR_CMDLINES) >= 20:
+        _EMULATOR_CMDLINES.clear()
+    _EMULATOR_CMDLINES[pid] = (created, cmdline)
+    return cmdline
+
+
+def find_emulator_game(label, windows, snapshot):
+    """The game one of gsa_emulators' emulators is running, or None."""
+    return gsa_emulators.find_windows_game(
+        label, windows, snapshot, lambda pid: emulator_cmdline(pid, snapshot), MAX_TITLE_LEN)
 
 
 def league_mode_title():
@@ -2708,6 +2708,8 @@ def resolve_named_sources(processes, epic_title, running_exes=frozenset(),
         ("Rockstar Games", lambda: find_known_exe_game(running_exes, "Rockstar Games")),
         ("PCSX2", lambda: find_pine_game("PCSX2", running_exes)),
         ("RPCS3", lambda: find_pine_game("RPCS3", running_exes)),
+        *((label, lambda label=label: find_emulator_game(label, windows, snapshot or {}))
+          for label in gsa_emulators.EMULATORS),
     ]
 
     resolved = []
@@ -3177,7 +3179,9 @@ def build_diagnostic_report(remote=False):
         "Rockstar Games": "game executable",
         "PCSX2": "PINE",
         "RPCS3": "PINE",
-        "RetroArch": "network commands"
+        "RetroArch": "network commands",
+        **{label: "window title + command line" if emulator.windows else "command line"
+           for label, emulator in gsa_emulators.EMULATORS.items()}
     }
 
     if platform_enabled("RetroArch"):
@@ -5037,13 +5041,15 @@ def _add_platform_checks(win, row, notes=None):
     """
     notes = {**PLATFORM_NOTES, **(notes or {})}
     vars_dict = {}
-    for label in PLATFORM_ORDER:
+    # Two columns, read down and then across, so the window fits small screens.
+    per_column = (len(PLATFORM_ORDER) + 1) // 2
+    for index, label in enumerate(PLATFORM_ORDER):
         var = tk.BooleanVar(value=platform_enabled(label))
         vars_dict[label] = var
         text = f"{label}  ({notes[label]})" if label in notes else label
         tk.Checkbutton(win, text=text, variable=var).grid(
-            row=row, column=0, columnspan=2, padx=15, sticky="w")
-        row += 1
+            row=row + index % per_column, column=index // per_column, padx=15, sticky="w")
+    row += per_column
     # Not a platform: an option of Ubisoft's, shown just after the list.
     var = tk.BooleanVar(value=bool(CONFIG.get("UBISOFT_ACHIEVEMENTS", True)))
     vars_dict[UBISOFT_ACHIEVEMENTS_OPTION] = var

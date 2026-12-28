@@ -12,6 +12,8 @@ A Windows system-tray app that reports what you're playing to Home Assistant ove
 
 On **Windows**:
 
+- Amazon Games
+- Battle.net
 - EA
 - Epic
 - GOG
@@ -27,8 +29,7 @@ On **Windows**:
 - Steam
 - Ubisoft
 - Xbox
-
-Home Assistant discovers the sensor automatically. No YAML required. 
+- Azahar, Cemu, Dolphin, DuckStation, Flycast, melonDS, mGBA, PPSSPP, shadPS4, Vita3K, xemu, and Xenia (emulators)
 
 On **Linux**, with a [separate version](getting-started/linux.md):
 
@@ -38,6 +39,7 @@ On **Linux**, with a [separate version](getting-started/linux.md):
 - RetroArch
 - RPCS3 (experimental)
 - Steam (native and Proton)
+- Azahar, Cemu, Dolphin, DuckStation, Flycast, melonDS, mGBA, PPSSPP, shadPS4, xemu, and Xenia (emulators)
 
 On a **Steam Deck**, use [Gaming Status for Decky](https://adamjthompson.github.io/Gaming-Status-Decky/) instead.
 

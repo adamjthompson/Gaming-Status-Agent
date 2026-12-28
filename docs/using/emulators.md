@@ -1,6 +1,11 @@
 # Emulators
 
-RetroArch, PCSX2 (PlayStation 2), and RPCS3 (PlayStation 3) can each report the game you're playing through a control interface built into the emulator: network commands for RetroArch, PINE for the other two. All three are off by default, because nothing works until it's turned on in the emulator too. The sensor's `Console` attribute names the system the game is for.
+Gaming Status Agent can report the game an emulator is running, rather than the emulator. Every emulator is off by default; switch on the ones you use under **Platforms**. The sensor's `Console` attribute names the system the game is for.
+
+There are two kinds:
+
+- **RetroArch, PCSX2, and RPCS3** answer when Gaming Status Agent asks what's running. Each needs a setting turned on in the emulator first.
+- **[Azahar, Cemu, Dolphin, DuckStation, and others](#other-emulators)** need no setup in the emulator. The game comes from the emulator's window title or from the file it was started with.
 
 ## RetroArch
 
@@ -31,6 +36,40 @@ Because RetroArch is checked first, a RetroArch game started from Lutris or Play
 3. In Gaming Status Agent, switch on **RPCS3** under **Platforms**.
 
 RPCS3 support hasn't been tested on many setups. If it doesn't pick up your game, please report it with your Run Diagnostics output.
+
+## Other Emulators
+
+Switch the emulator on under **Platforms**. There's nothing to change in the emulator.
+
+| Emulator | `Console` | Windows | Linux |
+|---|---|---|---|
+| **Azahar** | Nintendo 3DS | Any game | Games it was started with |
+| **Cemu** | Wii U | Any game | Games it was started with |
+| **Dolphin** | GameCube or Wii | Any game | Games it was started with |
+| **DuckStation** | PlayStation | Any game | Games it was started with |
+| **Flycast** | Sega Dreamcast | Any game | Games it was started with, except arcade games |
+| **melonDS** | Nintendo DS | Games it was started with | Games it was started with |
+| **mGBA** | Game Boy, Game Boy Color, or Game Boy Advance | Any game | Games it was started with |
+| **PPSSPP** | PSP | Any game | Games it was started with |
+| **shadPS4** | PlayStation 4 | Any game | Games it was started with |
+| **Vita3K** | PlayStation Vita | Any game | Not supported |
+| **xemu** | Xbox | Games it was started with | Games it was started with |
+| **Xenia** | Xbox 360 | Any game | Games it was started with |
+
+**Any game** means the name comes from the emulator's window title, so it's right however you opened the game, and closing the game ends the session even if the emulator stays open.
+
+**Games it was started with** means the name comes from the game file the emulator was opened with. That covers games started from EmuDeck, Steam ROM Manager, Playnite, a shortcut, or by opening the file. A game picked from the emulator's own menus isn't seen: if the emulator was opened by itself, nothing is reported, and if it was opened with a game, that first game is reported until the emulator closes.
+
+Names from files are tidied the same way as [RetroArch's](#retroarch). Where a game is a folder rather than a single file, as with `eboot.bin`, `default.xex`, or `.rpx`, the name comes from the game's own details if it has them, or else from the folder. A file named only with a serial number, such as `SLUS-00594.bin`, isn't reported.
+
+A few emulator settings affect the name on Windows:
+
+- **Dolphin:** keep **Show Active Title in Window Title** on.
+- **mGBA:** keep **Dynamically update window title** on. If names look cut short, such as "POKEMON EMER", turn on **Show filename instead of ROM name in title bar**.
+
+`Console` is left as `None` when it can't be known for sure, such as for a zipped mGBA game.
+
+If an emulator runs as administrator and Gaming Status Agent doesn't, Windows hides the file the emulator was started with. Only its window title can be read then.
 
 ## Changed Ports
 

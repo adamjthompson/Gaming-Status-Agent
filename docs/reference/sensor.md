@@ -13,7 +13,7 @@ Gaming Status Agent publishes one sensor, `sensor.gsa_<device name>`, whose stat
 | `OS` | `Windows` or `Linux` |
 | `Epic Sandbox ID` | *(Windows)* The running Epic game's catalog ID, e.g. `9773aa1aa54f4f7b80e44bef04986cea`, or `None`. Gaming Status uses it to find the game's Epic achievements exactly |
 | `GOG Game ID` | The running GOG game's product ID, e.g. `1207658995`, or `None`. Gaming Status uses it to find the game's GOG achievements exactly |
-| `Console` | The system an emulator is running the game for, e.g. `Super Nintendo` for RetroArch or `PlayStation 2` for PCSX2, or `None` |
+| `Console` | The system an emulator is running the game for, e.g. `Super Nintendo` for RetroArch or `PlayStation 2` for PCSX2, or `None` when there isn't one or it isn't known |
 | `Ubisoft Game ID` | *(Windows)* The running Ubisoft game's ID, e.g. `1713`, or `None` |
 | `Ubisoft Topic` | *(Windows)* Where the Ubisoft achievements and library are published (see [Ubisoft achievements](../using/ubisoft.md)), or `None` when that's switched off |
 | `Agent` | Which agent sent it: `windows`, `linux`, or `decky` |

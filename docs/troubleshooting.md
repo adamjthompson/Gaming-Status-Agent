@@ -14,7 +14,8 @@
 | Sensor stuck on an old game | Use Force Offline. If it recurs, send the diagnostics report |
 | A Steam or Xbox game isn't detected | Both start switched off. Turn them on under **Platforms**, or use HA's own Steam/Xbox integration |
 | An Xbox game reports an odd name | Its Store display name couldn't be resolved, so the package id was used. Add a Custom Games rule to override it |
-| Wrong name for an emulated game | For RetroArch, PCSX2, or RPCS3, switch the emulator on under **Platforms** and in the emulator (see [Emulators](using/emulators.md)). Otherwise add a Custom Games rule matching the window title |
+| Wrong name for an emulated game | If the emulator is on the [Emulators](using/emulators.md) page, switch it on under **Platforms**. RetroArch, PCSX2, and RPCS3 also need a setting turned on in the emulator. Otherwise add a Custom Games rule matching the window title |
+| An emulator is switched on but its game isn't detected | On Linux, and for melonDS and xemu on Windows, only the game the emulator was started with can be seen, not one opened from its menus. See [Other emulators](using/emulators.md#other-emulators) |
 | RetroArch is running but its game isn't detected | Network Commands aren't on, RetroArch wasn't restarted after turning them on, or its port doesn't match `RETROARCH_CMD_PORT`. Diagnostics shows RetroArch's answer |
 | A game isn't detected at all | Diagnostics will show its window and process chain. If its launcher shows as `UNRECOGNIZED`, open an issue with that line |
 | Ubisoft games named `Unknown Ubisoft Game (1234)` | The catalog didn't have that id. Add a `UBISOFT_OVERRIDES` entry, and consider opening a PR against the catalog |

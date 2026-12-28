@@ -40,11 +40,15 @@ Both icon flags are needed: `--icon` brands the executable, `--add-data` makes t
 
 `windows/gsa_diagnose.py` is a command-line front end for the same diagnostics report (`python gsa_diagnose.py > report.txt`). It's a development convenience and is not part of the build — the tray menu covers the same ground.
 
+## Shared Files
+
+`gsa_server.py` (the Gaming Status Server client) and `gsa_emulators.py` (naming an emulator's game) are kept as identical copies in `windows/` and `linux/`. Change one, then copy it over the other: the tests and the release workflow fail if they differ. The Steam Deck plugin uses the Linux copies.
+
 ## Repository Layout
 
 | Folder | Contents |
 |---|---|
-| `windows/` | The Windows agent (`gsa_tracker.py`), its build script, requirements, and the third-party license texts released with the exe |
-| `linux/` | The Linux agent (`gsa_linux.py`), requirements, systemd service, and desktop entry |
+| `windows/` | The Windows agent (`gsa_tracker.py`), the two files it shares with Linux, its build script, requirements, and the third-party license texts released with the exe |
+| `linux/` | The Linux agent (`gsa_linux.py`), the two files it shares with Windows, requirements, systemd service, and desktop entry |
 | `assets/` | `gsa_icon.ico`, used by both agents |
 | `catalog.json` | Ubisoft game names. Stays at the root: released exes download it from there |
