@@ -23,6 +23,7 @@ over MQTT, or from anywhere through a
 - Steam
 - Ubisoft
 - Xbox
+- Azahar, Cemu, Dolphin, DuckStation, Flycast, melonDS, mGBA, PPSSPP, shadPS4, Vita3K, xemu, and Xenia (emulators)
 
 Home Assistant discovers the sensor automatically. No YAML required. 
 
@@ -33,6 +34,7 @@ A separate Linux version covers the following (see [Install on Linux](https://ad
 - RetroArch
 - RPCS3 (experimental)
 - Steam (native and Proton)
+- Azahar, Cemu, Dolphin, DuckStation, Flycast, melonDS, mGBA, PPSSPP, shadPS4, xemu, and Xenia (emulators)
 
 ---
 

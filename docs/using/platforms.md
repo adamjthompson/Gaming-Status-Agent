@@ -16,8 +16,12 @@ While Steam is off, anything launched through Steam is ignored, Playnite-launche
 
 These are matched by fixed executable names rather than a launcher's own records, so they stay off until you switch them on under **Platforms**. Once HoYoverse is on, a Custom Games rule for `genshinimpact.exe` is no longer needed.
 
+## Emulators are opt-in
+
+Each emulator has its own checkbox and is off until you select it. RetroArch, PCSX2, and RPCS3 also need a setting turned on in the emulator. See [Emulators](emulators.md).
+
 ## What Playnite does and doesn't cover
 
-Playnite hands most store games off to their own client, so those report under that store. Playnite gets the credit only where it genuinely owns the process (emulated and manually added games) and those are named from the window title, which for emulators is often the emulator rather than the ROM. Use a [Custom Games](custom-games.md) rule to give those a proper name.
+Playnite hands most store games off to their own client, so those report under that store. Playnite gets the credit only where it genuinely owns the process (emulated and manually added games) and those are named from the window title, which for emulators is often the emulator rather than the ROM. If the emulator is on the [Emulators](emulators.md) page, switch it on to get the game's name. Otherwise, use a [Custom Games](custom-games.md) rule.
 
 If Playnite is set to close itself when a game starts, the process chain breaks and the game can't be attributed to it.

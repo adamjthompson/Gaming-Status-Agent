@@ -26,6 +26,18 @@ One key per platform, all editable from **Platforms** in the tray menu. Listed h
 | `ENABLE_PCSX2` | `false` |
 | `ENABLE_RPCS3` | `false` |
 | `ENABLE_RETROARCH` | `false` |
+| `ENABLE_AZAHAR` | `false` |
+| `ENABLE_CEMU` | `false` |
+| `ENABLE_DOLPHIN` | `false` |
+| `ENABLE_DUCKSTATION` | `false` |
+| `ENABLE_FLYCAST` | `false` |
+| `ENABLE_MELONDS` | `false` |
+| `ENABLE_MGBA` | `false` |
+| `ENABLE_PPSSPP` | `false` |
+| `ENABLE_SHADPS4` | `false` |
+| `ENABLE_VITA3K` | `false` — *(Windows)* |
+| `ENABLE_XEMU` | `false` |
+| `ENABLE_XENIA` | `false` |
 | `PCSX2_PINE_SLOT` | `28011` — *(Windows)* PCSX2's PINE slot; see [Emulators](../using/emulators.md) |
 | `RPCS3_IPC_SLOT` | `28012` — *(Windows)* RPCS3's IPC port |
 | `RETROARCH_CMD_PORT` | `55355` — RetroArch's Network Command Port |
