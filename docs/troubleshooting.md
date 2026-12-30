@@ -9,6 +9,7 @@
 | Symptom | Likely cause |
 |---|---|
 | No sensor in Home Assistant | Broker address or credentials. Diagnostics shows whether the agent is connected, and why not if it isn't |
+| "Your MQTT broker refused the login" | The username or password is wrong, or the saved password couldn't be read. Enter both again in **Connection Settings** (on a Steam Deck, under **Connection**). If the login worked before, the notification shows only after 5 minutes of refusals, since a broker can refuse logins while Home Assistant restarts |
 | "Waiting for the Server's owner to approve this device" | The server's owner hasn't approved this device yet. The agent tries again every 60 seconds and starts reporting once they do |
 | "This device was revoked on the server" | The server's owner revoked it. Ask for a new invite and choose **Pair with Invite...** again |
 | Sensor stuck on an old game | Use Force Offline. If it recurs, send the diagnostics report |

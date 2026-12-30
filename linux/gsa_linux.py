@@ -1844,12 +1844,49 @@ def _connected_address(mqtt_client):
     return CONFIG.get("SERVER_URL")
 
 
+# The broker's answers that mean the login is wrong, as paho 2.x and 1.6 number
+# them.
+LOGIN_REFUSED = {134: "bad username or password", 135: "not authorized",
+                 4: "bad username or password", 5: "not authorized"}
+LOGIN_REFUSED_NOTICE = ("Your MQTT broker refused the login. Try re-entering the username "
+                        "and password in Connection Settings.")
+# How long the login must be refused before the notification. Right after a
+# start, only long enough for the tray icon to appear. A login that has worked
+# gets longer, as a broker can refuse it while Home Assistant restarts.
+REFUSED_GRACE = 5
+REFUSED_GRACE_ONCE_WORKED = 300
+# Why the broker last refused the connection (empty once connected), when it
+# began refusing the login, and whether the user was told.
+REFUSAL = {"reason": "", "since": None, "worked": False, "notified": False}
+
+
+def _reset_refusal(worked=False):
+    REFUSAL.update(reason="", since=None, worked=worked, notified=False)
+
+
+def _note_refusal(rc):
+    """Keep the broker's reason for diagnostics, and say once that the login
+    was refused: paho keeps retrying, but only the user can correct it."""
+    why = LOGIN_REFUSED.get(getattr(rc, 'value', rc))
+    if not why:
+        REFUSAL.update(reason=f"the broker refused the connection: {rc}", since=None)
+        return
+    REFUSAL["reason"] = f"the broker refused the login: {why}"
+    now = time.monotonic()
+    if REFUSAL["since"] is None:
+        REFUSAL["since"] = now
+    grace = REFUSED_GRACE_ONCE_WORKED if REFUSAL["worked"] else REFUSED_GRACE
+    if not REFUSAL["notified"] and now - REFUSAL["since"] >= grace:
+        REFUSAL["notified"] = notify(LOGIN_REFUSED_NOTICE)
+
+
 def _on_connect(mqtt_client, userdata, *args):
     # paho 1.6 passes (flags, rc); 2.x passes (flags, reason_code, properties).
     # The Gaming Status Server client passes them as paho 2.x does.
     rc = args[1] if len(args) >= 2 else None
     if _rc_is_success(rc):
         debug_log(f"Connected successfully to {_connected_address(mqtt_client)}")
+        _reset_refusal(worked=True)
         try:
             setup_mqtt_discovery(mqtt_client)
             setup_update_discovery(mqtt_client)
@@ -1860,6 +1897,8 @@ def _on_connect(mqtt_client, userdata, *args):
     else:
         debug_log(f"{link_name()} connection refused: {rc}"
                   + ("" if using_server() else " (check credentials/TLS)"))
+        if not using_server():
+            _note_refusal(rc)
 
 
 def _on_disconnect(mqtt_client, userdata, *args):
@@ -2068,6 +2107,7 @@ def scan_installed_games():
 def start_services():
     global poller, CONFIG, PROFILE_SANITIZED, SERVICES_STOP
     debug_log("Starting Gaming Status Agent services...")
+    _reset_refusal()
 
     CONFIG = load_config()
     PROFILE_SANITIZED = sanitize_topic_part(CONFIG.get("HA_DEVICE_NAME", "User"))
@@ -2195,7 +2235,9 @@ def connection_status():
         return MQTT_SETUP_ERROR
     if isinstance(client, gsa_server.ServerClient):
         return client.status
-    return "connected" if client and client.is_connected() else "not connected"
+    if client and client.is_connected():
+        return "connected"
+    return f"not connected ({REFUSAL['reason']})" if REFUSAL["reason"] else "not connected"
 
 
 # Why MQTT is not connecting, for diagnostics. Empty when nothing is wrong.

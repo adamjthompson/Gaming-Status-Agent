@@ -1,10 +1,13 @@
 """What the two agents are meant to do alike."""
 
 import filecmp
+from unittest.mock import MagicMock
 
 import gsa_linux
 import gsa_tracker
 import pytest
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.reasoncodes import ReasonCode
 
 from conftest import ROOT
 
@@ -59,3 +62,77 @@ def test_clean_rom_title(agent, name, title):
 ])
 def test_is_browser_title(agent, title, browser):
     assert agent.is_browser_title(title) is browser
+
+
+# --- A login the MQTT broker refuses ---
+@pytest.fixture
+def refused(monkeypatch):
+    """Connects an agent with the broker's answer, at a time of the test's
+    choosing. Returns the notifications shown so far."""
+    shown = []
+
+    def connect(agent, answer, at=0.0, visible=True):
+        monkeypatch.setattr(agent.time, "monotonic", lambda: at)
+        monkeypatch.setattr(agent, "notify", lambda message: visible and not shown.append(message))
+        agent._on_connect(MagicMock(), None, {}, answer, None)
+        return shown
+
+    for agent in (gsa_tracker, gsa_linux):
+        monkeypatch.setitem(agent.CONFIG, "CONNECTION", "mqtt")
+        monkeypatch.setattr(agent, "REFUSAL", dict(agent.REFUSAL))
+        agent._reset_refusal()
+        client = MagicMock()
+        client.is_connected.return_value = False
+        monkeypatch.setattr(agent, "client", client)
+    return connect
+
+
+def paho_answer(name):
+    return ReasonCode(PacketTypes.CONNACK, name)
+
+
+@both
+@pytest.mark.parametrize("answer", [paho_answer("Not authorized"),
+                                    paho_answer("Bad user name or password"), 4, 5], ids=str)
+def test_a_refused_login_is_notified_once(agent, refused, answer):
+    assert not refused(agent, answer, at=0)
+    refused(agent, answer, at=agent.REFUSED_GRACE)
+    assert refused(agent, answer, at=9999) == [agent.LOGIN_REFUSED_NOTICE]
+
+
+@both
+def test_a_notification_that_couldnt_be_shown_is_tried_again(agent, refused):
+    refused(agent, 5, at=0)
+    assert not refused(agent, 5, at=10, visible=False)
+    assert len(refused(agent, 5, at=20)) == 1
+
+
+@both
+def test_a_login_that_worked_gets_time_to_work_again(agent, refused):
+    refused(agent, 0)
+    refused(agent, 5, at=1000)
+    assert not refused(agent, 5, at=1000 + agent.REFUSED_GRACE_ONCE_WORKED - 1)
+    assert len(refused(agent, 5, at=1000 + agent.REFUSED_GRACE_ONCE_WORKED)) == 1
+
+
+@both
+def test_connecting_forgets_the_refusal(agent, refused):
+    refused(agent, 5)
+    assert agent.REFUSAL["reason"] == "the broker refused the login: not authorized"
+    refused(agent, 0)
+    assert agent.REFUSAL["reason"] == ""
+
+
+@both
+def test_other_refusals_arent_blamed_on_the_login(agent, refused):
+    refused(agent, paho_answer("Server unavailable"), at=0)
+    assert not refused(agent, paho_answer("Server unavailable"), at=9999)
+    assert agent.REFUSAL["reason"] == "the broker refused the connection: Server unavailable"
+
+
+@both
+def test_diagnostics_say_why_the_broker_refused(agent, refused):
+    refused(agent, 5)
+    line = next(line for line in agent.build_diagnostic_report().splitlines()
+                if line.strip().startswith(("MQTT connected", "MQTT:")))
+    assert line.endswith("(the broker refused the login: not authorized)")
