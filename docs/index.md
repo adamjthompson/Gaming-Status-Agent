@@ -41,7 +41,7 @@ On **Linux**, with a [separate version](getting-started/linux.md):
 - Steam (native and Proton)
 - Azahar, Cemu, Dolphin, DuckStation, Flycast, melonDS, mGBA, PPSSPP, shadPS4, xemu, and Xenia (emulators)
 
-On a **Steam Deck**, use the [Gaming Status for Decky plugin](steam-deck/index.md) instead.
+On a **Steam Deck**, use the [Steam Deck plugin](steam-deck/index.md) instead.
 
 ## Start Here
 

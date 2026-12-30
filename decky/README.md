@@ -1,4 +1,4 @@
-# Gaming Status for Decky
+# Gaming Status Agent for Steam Deck
 
 A [Decky Loader](https://decky.xyz) plugin that reports what you're playing on
 your Steam Deck to Home Assistant over MQTT, or from anywhere through a

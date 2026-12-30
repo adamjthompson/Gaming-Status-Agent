@@ -36,8 +36,8 @@ A separate Linux version covers the following (see [Install on Linux](https://ad
 - Steam (native and Proton)
 - Azahar, Cemu, Dolphin, DuckStation, Flycast, melonDS, mGBA, PPSSPP, shadPS4, xemu, and Xenia (emulators)
 
-On a Steam Deck, the Gaming Status for Decky plugin runs the Linux detection from
-the Quick Access Menu, and also reports non-Steam shortcuts (see
+On a Steam Deck, a [Decky Loader](https://decky.xyz) plugin runs the Linux
+detection from the Quick Access Menu, and also reports non-Steam shortcuts (see
 [Steam Deck](https://adamjthompson.github.io/Gaming-Status-Agent/steam-deck/)).
 
 ---
@@ -65,8 +65,7 @@ broker, or an invite to a
   See [Install on Windows](https://adamjthompson.github.io/Gaming-Status-Agent/getting-started/windows/)
   for choosing a safe folder and checking the download.
 - **Linux:** see [Install on Linux](https://adamjthompson.github.io/Gaming-Status-Agent/getting-started/linux/).
-- **Steam Deck:** use the Gaming Status for Decky plugin, from the same Releases
-  page. See [Steam Deck](https://adamjthompson.github.io/Gaming-Status-Agent/steam-deck/).
+- **Steam Deck:** use the Decky Loader plugin, from the same Releases page. See [Steam Deck](https://adamjthompson.github.io/Gaming-Status-Agent/steam-deck/).
 
 ## Credits
 
