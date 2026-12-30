@@ -19,7 +19,7 @@
   "devDependencies": {
     "@decky/rollup": "^1.0.2",
     "@decky/ui": "^5.0.4",
-    "@types/react": "19.1.1",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.1.11",
     "rollup": "^5.2.1",
     "typescript": "^5.6.2"
