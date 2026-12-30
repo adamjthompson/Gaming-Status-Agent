@@ -132,6 +132,16 @@ def test_server_needs_a_pairing_and_its_device_name(plugin):
     assert "can't change" in save(plugin, {"HA_DEVICE_NAME": "Other Deck"})["error"]
 
 
+def test_the_panel_says_why_the_broker_refused(plugin, monkeypatch):
+    monkeypatch.setattr(gsa, "client", None)
+    assert asyncio.run(plugin.Plugin().get_state())["mqtt_error"] == ""
+    gsa._note_refusal(5)
+    assert (asyncio.run(plugin.Plugin().get_state())["mqtt_error"]
+            == "Not connected (the broker refused the login: not authorized)")
+    # The panel has no Connection Settings window.
+    assert "under Connection" in gsa.LOGIN_REFUSED_NOTICE
+
+
 def test_shortcut_title(plugin):
     running = plugin.Plugin()
     asyncio.run(running.set_running_shortcut(123, " Celeste "))

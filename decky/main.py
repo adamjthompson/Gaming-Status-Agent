@@ -74,6 +74,8 @@ def _configure_paths():
     gsa.UPDATE_CURRENT_VERSION = decky.DECKY_PLUGIN_VERSION
     gsa.UPDATE_NOTICE = ("Version {latest} is available. Download it from the Releases page "
                          "and install it as before.")
+    gsa.LOGIN_REFUSED_NOTICE = ("Your MQTT broker refused the login. Try re-entering the "
+                                "username and password under Connection.")
     # PCSX2 and RPCS3 put their control sockets in $XDG_RUNTIME_DIR, which
     # Decky's backend may be started without.
     if not os.environ.get("XDG_RUNTIME_DIR"):
@@ -304,7 +306,8 @@ class Plugin:
             state = dict(gsa.GLOBAL_STATE)
         client = gsa.client
         state["mqtt_connected"] = bool(client and client.is_connected())
-        state["mqtt_error"] = gsa.MQTT_SETUP_ERROR
+        reason = gsa.REFUSAL["reason"]
+        state["mqtt_error"] = gsa.MQTT_SETUP_ERROR or (f"Not connected ({reason})" if reason else "")
         state["broker"] = gsa.CONFIG.get("MQTT_BROKER", "")
         state["connection"] = "server" if gsa.using_server() else "mqtt"
         state["connection_status"] = gsa.connection_status()
