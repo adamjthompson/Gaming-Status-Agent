@@ -1,0 +1,18 @@
+# The Python packages package.sh puts in the plugin's py_modules/, pinned
+# to exact versions and the sha256 of the one wheel pip picks for Decky's
+# Python 3.11 on x86_64 Linux, so a changed or tampered download fails the
+# build instead of reaching the plugin.
+#
+# To update a package: change its version, then replace its hash with the
+# sha256 of the new wheel (the same filename pattern) from
+# https://pypi.org/project/<name>/#files, and run package.sh again.
+
+# paho_mqtt-2.2.0-py3-none-any.whl
+paho-mqtt==2.2.0 \
+    --hash=sha256:3243630f7c2b05f71d1de8c6f59865eb04d3a59ae8c866e92377faed6753db4d
+# psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl
+psutil==7.2.2 \
+    --hash=sha256:076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9
+# websockets-15.0.1-cp311-cp311-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+websockets==15.0.1 \
+    --hash=sha256:8dd8327c795b3e3f219760fa603dcae1dcc148172290a8ab15158cf85a953413

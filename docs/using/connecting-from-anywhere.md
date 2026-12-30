@@ -11,7 +11,7 @@ At home, the agent talks straight to your MQTT broker. A computer that leaves th
 
 The server's owner may need to approve a new device before it can report. Pairing tells you when that's the case. Until the owner approves it, the agent tries again every 60 seconds, and **Run Diagnostics** shows "Waiting for the Server's owner to approve this device."
 
-The Linux agent has the same **Connection Settings** window. Without a tray, pair from the command line instead (see [Linux](../getting-started/linux.md#connecting-through-a-gaming-status-server)). On a Steam Deck, the [Gaming Status plugin](https://adamjthompson.github.io/Gaming-Status-Decky/connecting-from-anywhere/) pairs from its panel.
+The Linux agent has the same **Connection Settings** window. Without a tray, pair from the command line instead (see [Linux](../getting-started/linux.md#connecting-through-a-gaming-status-server)). On a Steam Deck, the [Gaming Status plugin](../steam-deck/connecting-from-anywhere.md) pairs from its panel.
 
 ## One Connection at a Time
 

@@ -48,8 +48,7 @@ gsa_ubi_icons.json
 # Built documentation
 /site/
 
-# Built documentation
-/site/
-
-# Built documentation
-/site/
+# Steam Deck plugin builds (decky/dist/ is covered by dist/ above)
+node_modules/
+.pnpm-store/
+/decky/out/

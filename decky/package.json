@@ -1,0 +1,37 @@
+{
+  "name": "gaming-status-decky",
+  "version": "0.5.0",
+  "description": "Reports what you're playing on your Steam Deck to Home Assistant over MQTT or through a Gaming Status Server, for the Gaming Status integration.",
+  "type": "module",
+  "scripts": {
+    "build": "rollup -c",
+    "watch": "rollup -c -w",
+    "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adamjthompson/Gaming-Status-Agent.git",
+    "directory": "decky"
+  },
+  "keywords": ["decky", "plugin", "steam-deck", "home-assistant", "mqtt"],
+  "author": "adamjthompson",
+  "license": "BSD-3-Clause",
+  "devDependencies": {
+    "@decky/rollup": "^1.0.2",
+    "@decky/ui": "^5.0.4",
+    "@types/react": "19.1.1",
+    "@types/react-dom": "19.1.11",
+    "rollup": "^5.2.1",
+    "typescript": "^5.6.2"
+  },
+  "dependencies": {
+    "@decky/api": "^1.1.3",
+    "react-icons": "^5.3.0",
+    "tslib": "^2.7.0"
+  },
+  "pnpm": {
+    "peerDependencyRules": {
+      "ignoreMissing": ["react", "react-dom"]
+    }
+  }
+}

@@ -67,6 +67,15 @@ nav:
       - Updates: using/updates.md
       - Ubisoft Achievements: using/ubisoft.md
       - More Than One Computer: using/more-than-one-computer.md
+  - Steam Deck:
+      - Overview: steam-deck/index.md
+      - Install: steam-deck/install.md
+      - Set Up: steam-deck/set-up.md
+      - Connecting from Anywhere: steam-deck/connecting-from-anywhere.md
+      - What It Detects: steam-deck/what-it-detects.md
+      - RetroArch: steam-deck/retroarch.md
+      - Settings and Diagnostics: steam-deck/settings.md
+      - Updates: steam-deck/updates.md
   - Reference:
       - Sensor: reference/sensor.md
       - How Detection Works: reference/how-detection-works.md
