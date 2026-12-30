@@ -1,4 +1,4 @@
-"""Gaming Status for Decky Loader.
+"""Gaming Status Agent for Steam Deck, a Decky Loader plugin.
 
 Runs the Linux agent's detection (linux/gsa_linux.py, which package.sh copies
 into the plugin's py_modules/) inside Decky's backend, with the Quick Access
@@ -70,7 +70,7 @@ def _configure_paths():
     # The update check compares this plugin's version, not the agent's.
     # There's no Install: Decky Loader doesn't update plugins installed from a zip.
     gsa.UPDATE_PLATFORM_KEY = UPDATE_PLATFORM_KEY
-    gsa.UPDATE_TITLE = "Gaming Status for Decky"
+    gsa.UPDATE_TITLE = "Gaming Status Agent for Steam Deck"
     gsa.UPDATE_CURRENT_VERSION = decky.DECKY_PLUGIN_VERSION
     gsa.UPDATE_NOTICE = ("Version {latest} is available. Download it from the Releases page "
                          "and install it as before.")
@@ -161,7 +161,7 @@ class Plugin:
     async def _main(self):
         _configure_paths()
         gsa._init_logging()
-        gsa.debug_log(f"=== GAMING STATUS (DECKY) {decky.DECKY_PLUGIN_VERSION}, "
+        gsa.debug_log(f"=== GAMING STATUS AGENT (STEAM DECK) {decky.DECKY_PLUGIN_VERSION}, "
                       f"agent {gsa.GSA_VERSION} ===")
         _prepare_config()
         if not any(label == SHORTCUT_LABEL for label, _ in gsa.EXTERNAL_SOURCES):

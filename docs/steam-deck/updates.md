@@ -12,6 +12,6 @@ To turn the check off, deselect **Check for updates daily** under **Updates & Di
 
 ## Updating from 0.4.0 or Earlier
 
-Up to 0.4.0, the plugin was released from its own repository, [Gaming-Status-Decky](https://github.com/adamjthompson/Gaming-Status-Decky). Version 0.5.0 is the same in both places. Once it's installed, the plugin looks for updates here. Your settings, Gaming Status Server pairing, and sensor carry over.
+Up to 0.4.0, the plugin was a separate project called Gaming Status for Decky, released from its own repository, [Gaming-Status-Decky](https://github.com/adamjthompson/Gaming-Status-Decky). Version 0.5.0 is the same in both places. Once it's installed, the plugin looks for updates here. Your settings, Gaming Status Server pairing, and sensor carry over.
 
 ![The Updates & Diagnostics section, with both settings on](../images/steam-deck/updates.png){ width="330" }

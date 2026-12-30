@@ -1,8 +1,8 @@
 # Steam Deck
 
-**Gaming Status for Decky** is a [Decky Loader](https://decky.xyz) plugin that reports what you're playing on your Steam Deck to Home Assistant over MQTT, or from anywhere through a [Gaming Status Server](https://adamjthompson.github.io/Gaming-Status-Server/), for the [Gaming Status](https://adamjthompson.github.io/Gaming-Status/) integration.
+On a Steam Deck, Gaming Status Agent is a [Decky Loader](https://decky.xyz) plugin. It reports what you're playing to Home Assistant over MQTT, or from anywhere through a [Gaming Status Server](https://adamjthompson.github.io/Gaming-Status-Server/), for the [Gaming Status](https://adamjthompson.github.io/Gaming-Status/) integration.
 
-It runs the same detection as the [Linux agent](../getting-started/linux.md), in Game Mode and Desktop Mode, and publishes the same sensor in the same format. Home Assistant discovers it automatically, and Gaming Status treats it like any other copy of the Agent. Settings live in the Quick Access Menu (the **...** button) instead of a tray icon.
+It runs the same detection as the [Linux agent](../getting-started/linux.md), in Game Mode and Desktop Mode, and publishes the same sensor in the same format. Home Assistant discovers it automatically, and Gaming Status treats it like the Agent on any other computer. Settings live in the Quick Access Menu (the **...** button) instead of a tray icon.
 
 ![The Status section, showing the game being played and the connection](../images/steam-deck/status.png){ width="330" }
 
