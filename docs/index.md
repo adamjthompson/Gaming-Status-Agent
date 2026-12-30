@@ -41,12 +41,12 @@ On **Linux**, with a [separate version](getting-started/linux.md):
 - Steam (native and Proton)
 - Azahar, Cemu, Dolphin, DuckStation, Flycast, melonDS, mGBA, PPSSPP, shadPS4, xemu, and Xenia (emulators)
 
-On a **Steam Deck**, use [Gaming Status for Decky](https://adamjthompson.github.io/Gaming-Status-Decky/) instead.
+On a **Steam Deck**, use the [Gaming Status for Decky plugin](steam-deck/index.md) instead.
 
 ## Start Here
 
 1. Check the [requirements](getting-started/requirements.md).
-2. Install the Agent on [Windows](getting-started/windows.md) or [Linux](getting-started/linux.md).
+2. Install the Agent on [Windows](getting-started/windows.md) or [Linux](getting-started/linux.md). For a Steam Deck, follow [its own steps](steam-deck/index.md) instead of the rest of these.
 3. Go through the [setup wizard](getting-started/setup-wizard.md).
 4. In Gaming Status, [add the sensor to a player](https://adamjthompson.github.io/Gaming-Status/configuration/manage-players/).
 

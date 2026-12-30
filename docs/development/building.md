@@ -44,11 +44,27 @@ Both icon flags are needed: `--icon` brands the executable, `--add-data` makes t
 
 `gsa_server.py` (the Gaming Status Server client) and `gsa_emulators.py` (naming an emulator's game) are kept as identical copies in `windows/` and `linux/`. Change one, then copy it over the other: the tests and the release workflow fail if they differ. The Steam Deck plugin uses the Linux copies.
 
+## The Steam Deck Plugin
+
+Run `decky/package.sh` on Linux or macOS. It needs Node.js 18 or later, Python 3 with pip, and `zip`, and fetches pnpm 9 through `npx`. It type-checks and builds the panel, and writes `decky/out/gaming-status-decky-<version>.zip`, which [installs from Decky](../steam-deck/install.md).
+
+The plugin has no copy of the detection in the repository: the script takes `gsa_linux.py`, `gsa_server.py`, and `gsa_emulators.py` from `linux/`. It also adds paho-mqtt, psutil, and websockets, because Decky doesn't install Python dependencies. Their exact versions and hashes are in `decky/requirements-vendor.txt`, and pip refuses any other download.
+
+| File | What it is |
+|---|---|
+| `main.py` | Decky backend: runs `gsa_linux` with Decky's folders, and exposes settings, status, and diagnostics to the panel |
+| `src/index.tsx` | Quick Access Menu panel, and the listener that tells the backend which non-Steam shortcut is running |
+
+The name in `plugin.json` and the `gaming-status` folder inside the zip must stay as they are. Decky finds the installed plugin and its settings by them.
+
+Every pull request builds the zip too, as the `gaming-status-decky` artifact of the **Test** workflow.
+
 ## Repository Layout
 
 | Folder | Contents |
 |---|---|
 | `windows/` | The Windows agent (`gsa_tracker.py`), the two files it shares with Linux, its build script, requirements, and the third-party license texts released with the exe |
 | `linux/` | The Linux agent (`gsa_linux.py`), the two files it shares with Windows, requirements, systemd service, and desktop entry |
+| `decky/` | The Steam Deck plugin: its backend, its panel, and the script that builds it from the Linux agent's files |
 | `assets/` | `gsa_icon.ico`, used by both agents |
 | `catalog.json` | Ubisoft game names. Stays at the root: released exes download it from there |

@@ -1,0 +1,11 @@
+{
+  "name": "Gaming Status",
+  "author": "adamjthompson",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["home-assistant", "mqtt"],
+    "description": "Reports what you're playing to Home Assistant over MQTT or through a Gaming Status Server, for the Gaming Status integration.",
+    "image": "https://opengraph.githubassets.com/1/adamjthompson/Gaming-Status-Agent"
+  }
+}

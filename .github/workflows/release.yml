@@ -1,7 +1,8 @@
 # Builds GamingStatusAgent.exe on Windows and attaches it, plus a Linux
-# archive, to the GitHub Release for the tag. Releases are numbered by date
-# (2026.10.1 = first release of October 2026); each agent keeps its own app
-# version in GSA_VERSION. Runs when such a tag is pushed, including one created
+# archive and the Steam Deck plugin, to the GitHub Release for the tag.
+# Releases are numbered by date (2026.10.1 = first release of October 2026);
+# each agent keeps its own app version in GSA_VERSION, and the plugin has its
+# in decky/package.json. Runs when such a tag is pushed, including one created
 # from the Releases page. A letter suffix (2026.11.1a, used for pre-releases)
 # counts too.
 #
@@ -21,8 +22,8 @@ on:
         required: true
 
 # Read-only by default. Only the publish job, which runs no third-party code
-# (no checkout, no pip), gets write access, so a compromised build dependency
-# can't push to the repo or edit releases.
+# (no checkout, no pip, no pnpm), gets write access, so a compromised build
+# dependency can't push to the repo or edit releases.
 permissions:
   contents: read
 
@@ -64,17 +65,19 @@ jobs:
         run: |
           $win = (Select-String -Path windows/gsa_tracker.py -Pattern '^GSA_VERSION = "(.+)"').Matches[0].Groups[1].Value
           $lin = (Select-String -Path linux/gsa_linux.py -Pattern '^GSA_VERSION = "(.+)"').Matches[0].Groups[1].Value
-          # Both versions end up in asset names, release notes and exe metadata,
+          $deck = (Get-Content decky/package.json -Raw | ConvertFrom-Json).version
+          # All three end up in asset names, release notes and exe metadata,
           # so a missing or malformed one stops the release rather than shipping it.
-          foreach ($v in @(@("windows/gsa_tracker.py", $win), @("linux/gsa_linux.py", $lin))) {
+          foreach ($v in @(@("windows/gsa_tracker.py", $win), @("linux/gsa_linux.py", $lin), @("decky/package.json", $deck))) {
             if ($v[1] -notmatch '^\d+\.\d+\.\d+$') {
-              Write-Error "GSA_VERSION in $($v[0]) must look like 1.2.3, found '$($v[1])'"
+              Write-Error "The version in $($v[0]) must look like 1.2.3, found '$($v[1])'"
               exit 1
             }
           }
           "WIN_VERSION=$win" >> $env:GITHUB_ENV
           "LINUX_VERSION=$lin" >> $env:GITHUB_ENV
-          Write-Host "Release $env:TAG: Windows $win, Linux $lin"
+          "DECKY_VERSION=$deck" >> $env:GITHUB_ENV
+          Write-Host "Release ${env:TAG}: Windows $win, Linux $lin, Decky $deck"
 
       - name: Install dependencies
         run: |
@@ -105,6 +108,7 @@ jobs:
           $sha = (Get-FileHash -Algorithm SHA256 -Path $exe.FullName).Hash.ToLower()
           [ordered]@{
             tag = $env:TAG; windows = $env:WIN_VERSION; linux = $env:LINUX_VERSION
+            decky = $env:DECKY_VERSION
             windows_sha256 = $sha; windows_size = $exe.Length
           } | ConvertTo-Json -Compress |
             Set-Content -Path versions.json -Encoding utf8NoBOM -NoNewline
@@ -120,7 +124,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
           Copy-Item windows/dist/GamingStatusAgent.exe, windows/GamingStatusAgent-third-party-licenses.txt, "gaming-status-agent-linux-$env:LINUX_VERSION.zip", versions.json release/
-          "WIN_VERSION=$env:WIN_VERSION`nLINUX_VERSION=$env:LINUX_VERSION" |
+          "WIN_VERSION=$env:WIN_VERSION`nLINUX_VERSION=$env:LINUX_VERSION`nDECKY_VERSION=$env:DECKY_VERSION" |
             Set-Content -Path release/versions.env -Encoding utf8NoBOM
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -130,8 +134,36 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # On its own, so that the packages it builds with can't touch the exe.
+  build-decky:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          # The version check compares with the last release.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the plugin's version
+        run: |
+          python3 scripts/check_decky_version.py "$TAG"
+
+      - name: Package
+        run: |
+          decky/package.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: decky
+          path: decky/out/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
-    needs: build
+    needs: [build, build-decky]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -152,20 +184,27 @@ jobs:
           name: release
           path: release
 
+      # Kept apart from the exe and versions.json, so nothing in it can
+      # replace them. Only the zip with the expected name is used.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: decky
+          path: decky
+
       - name: Publish release
         working-directory: release
         run: |
-          # Only the two app versions come from the build job, and only in
+          # Only the three app versions come from the build job, and only in
           # the 1.2.3 form it already checked.
           Get-Content versions.env | ForEach-Object {
             $k, $v = $_ -split "=", 2
-            if ($k -notin @("WIN_VERSION", "LINUX_VERSION") -or $v -notmatch '^\d+\.\d+\.\d+$') {
+            if ($k -notin @("WIN_VERSION", "LINUX_VERSION", "DECKY_VERSION") -or $v -notmatch '^\d+\.\d+\.\d+$') {
               Write-Error "Unexpected line in versions.env: $_"
               exit 1
             }
             Set-Item -Path "env:$k" -Value $v
           }
-          $files = @("GamingStatusAgent.exe", "GamingStatusAgent-third-party-licenses.txt", "gaming-status-agent-linux-$env:LINUX_VERSION.zip", "versions.json")
+          $files = @("GamingStatusAgent.exe", "GamingStatusAgent-third-party-licenses.txt", "gaming-status-agent-linux-$env:LINUX_VERSION.zip", "../decky/gaming-status-decky-$env:DECKY_VERSION.zip", "versions.json")
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) {
             # Created from the Releases page: add the builds, keep its notes.
@@ -176,7 +215,7 @@ jobs:
             $pre = @()
             if ($env:TAG -cmatch '[a-z]$') { $pre = @("--prerelease") }
             gh release create $env:TAG @files @pre --title "Gaming Status Agent $env:TAG" `
-              --notes "Builds: Windows $env:WIN_VERSION · Linux $env:LINUX_VERSION" --generate-notes
+              --notes "Builds: Windows $env:WIN_VERSION · Linux $env:LINUX_VERSION · Steam Deck $env:DECKY_VERSION" --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -188,3 +227,4 @@ jobs:
           subject-path: |
             release/GamingStatusAgent.exe
             release/gaming-status-agent-linux-*.zip
+            decky/gaming-status-decky-*.zip

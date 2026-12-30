@@ -17,3 +17,14 @@ updates:
       interval: monthly
     # Leave a minimum version alone while it still allows the newest release.
     versioning-strategy: increase-if-necessary
+  # What the Steam Deck plugin's panel is built with. Its Python packages are
+  # pinned in decky/requirements-vendor.txt and updated by hand.
+  - package-ecosystem: npm
+    directory: /decky
+    schedule:
+      interval: monthly
+    ignore:
+      # From 1.2.0 it raises the API version the plugin asks Decky for, which
+      # needs testing on a real Steam Deck first.
+      - dependency-name: "@decky/api"
+        versions: [">=1.2.0"]

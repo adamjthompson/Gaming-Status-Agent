@@ -36,6 +36,10 @@ A separate Linux version covers the following (see [Install on Linux](https://ad
 - Steam (native and Proton)
 - Azahar, Cemu, Dolphin, DuckStation, Flycast, melonDS, mGBA, PPSSPP, shadPS4, xemu, and Xenia (emulators)
 
+On a Steam Deck, the Gaming Status for Decky plugin runs the Linux detection from
+the Quick Access Menu, and also reports non-Steam shortcuts (see
+[Steam Deck](https://adamjthompson.github.io/Gaming-Status-Agent/steam-deck/)).
+
 ---
 
 <img src="docs/images/tray-menu.png" alt="The tray menu, with Connection Settings, Platforms, Gamertags, and more">
@@ -61,8 +65,8 @@ broker, or an invite to a
   See [Install on Windows](https://adamjthompson.github.io/Gaming-Status-Agent/getting-started/windows/)
   for choosing a safe folder and checking the download.
 - **Linux:** see [Install on Linux](https://adamjthompson.github.io/Gaming-Status-Agent/getting-started/linux/).
-- **Steam Deck:** use
-  [Gaming Status for Decky](https://github.com/adamjthompson/Gaming-Status-Decky).
+- **Steam Deck:** use the Gaming Status for Decky plugin, from the same Releases
+  page. See [Steam Deck](https://adamjthompson.github.io/Gaming-Status-Agent/steam-deck/).
 
 ## Credits
 
@@ -92,7 +96,8 @@ a public issue for it.
 ## License
 
 MIT; see [LICENSE.md](LICENSE.md). The Ubisoft parsing ported from UbiSlot keeps
-its own MIT notice (see [Credits](#credits)).
+its own MIT notice (see [Credits](#credits)). The Steam Deck plugin in `decky/`
+is under the BSD 3-Clause license; see [decky/LICENSE](decky/LICENSE).
 
 `GamingStatusAgent.exe` bundles [pystray](https://github.com/moses-palmer/pystray)
 for its tray icon. pystray is licensed under the
