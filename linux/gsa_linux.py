@@ -2088,6 +2088,11 @@ def stop_services():
             publish_global_state("idle", "Offline", "None")
             old_client.publish(get_state_topic(), json.dumps(_offline_payload()),
                                qos=1, retain=True).wait_for_publish(timeout=2)
+        except Exception as e:
+            debug_log(f"Could not send the stopped state via {link_name()}: {e}")
+        # Even when that fails, as it does while not connected: otherwise the
+        # old client keeps connecting with the settings it was started with.
+        try:
             old_client.loop_stop()
             old_client.disconnect()
         except Exception as e:

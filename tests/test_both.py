@@ -136,3 +136,16 @@ def test_diagnostics_say_why_the_broker_refused(agent, refused):
     line = next(line for line in agent.build_diagnostic_report().splitlines()
                 if line.strip().startswith(("MQTT connected", "MQTT:")))
     assert line.endswith("(the broker refused the login: not authorized)")
+
+
+@both
+def test_a_client_that_never_connected_is_stopped_too(agent, refused, monkeypatch):
+    # Or it keeps trying the old login after the new one is saved.
+    client = agent.client
+    client.publish.return_value.wait_for_publish.side_effect = RuntimeError("not connected")
+    for name in ("observer", "custom_tracker", "ubisoft_reporter", "poller"):
+        monkeypatch.setattr(agent, name, None, raising=False)
+    agent.stop_services()
+    client.loop_stop.assert_called_once()
+    client.disconnect.assert_called_once()
+    assert agent.client is None
