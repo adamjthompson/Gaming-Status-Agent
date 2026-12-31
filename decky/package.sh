@@ -11,7 +11,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
 
-AGENT_FILES=(gsa_linux.py gsa_server.py gsa_emulators.py)
+AGENT_FILES=(gsa_linux.py gsa_server.py gsa_emulators.py gsa_epic.py)
 # Decky Loader's embedded Python. psutil's abi3 wheel works on any CPython 3.6+,
 # paho-mqtt is pure Python, and websockets falls back to pure Python if its
 # compiled part doesn't load, so this only steers pip's wheel selection.

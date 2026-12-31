@@ -15,7 +15,7 @@ both = pytest.mark.parametrize("agent", [gsa_tracker, gsa_linux],
                                ids=["windows", "linux"])
 
 
-@pytest.mark.parametrize("name", ["gsa_server.py", "gsa_emulators.py"])
+@pytest.mark.parametrize("name", ["gsa_server.py", "gsa_emulators.py", "gsa_epic.py"])
 def test_shared_files_are_the_same(name):
     assert filecmp.cmp(ROOT / "windows" / name, ROOT / "linux" / name, shallow=False)
 

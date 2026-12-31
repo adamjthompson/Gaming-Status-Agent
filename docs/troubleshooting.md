@@ -21,7 +21,7 @@
 | A game isn't detected at all | Diagnostics will show its window and process chain. If its launcher shows as `UNRECOGNIZED`, open an issue with that line |
 | Ubisoft games named `Unknown Ubisoft Game (1234)` | The catalog didn't have that id. Add a `UBISOFT_OVERRIDES` entry, and consider opening a PR against the catalog |
 
-Newly installed games are picked up on restart. **Save & Apply** in Settings refreshes without closing Gaming Status Agent.
+Newly installed games are picked up on restart (right away for the new Epic Games Launcher). **Save & Apply** in Settings refreshes without closing Gaming Status Agent.
 
 ## Remote Diagnostics
 

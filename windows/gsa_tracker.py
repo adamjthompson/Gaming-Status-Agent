@@ -27,6 +27,7 @@ import pystray
 from PIL import Image, ImageDraw
 import psutil
 
+import gsa_epic
 import gsa_ubisoft
 import gsa_emulators
 import gsa_server
@@ -71,6 +72,11 @@ _WINDOW_ICON = None
 # by the poller instead. More than one game can be running at a time.
 EPIC_LOCK = threading.RLock()
 EPIC_GAMES = {}
+
+# Games installed by the new Epic launcher: install folder -> title, and
+# title -> CatalogNamespace.
+EPIC_BY_DIR = {}
+EPIC_SANDBOX_BY_TITLE = {}
 
 # The Ubisoft game named by the launcher log, as {"id": str, "title": str} or
 # None. The log handler only records it; the poller decides what is published.
@@ -160,6 +166,9 @@ PROGRAM_DATA = os.environ.get('PROGRAMDATA', '')
 EPIC_LOG_DIR = os.path.join(LOCAL_APPDATA, "EpicGamesLauncher", "Saved", "Logs")
 EPIC_MANIFEST_DIR = os.path.join(PROGRAM_DATA, "Epic", "EpicGamesLauncher", "Data", "Manifests")
 EPIC_LOG_FILE = "EpicGamesLauncher.log"
+# The launcher that replaces the one above, removing its files (gsa_epic.py).
+# Both are supported.
+EPIC_NEW_DIR = os.path.join(LOCAL_APPDATA, gsa_epic.DATA_DIR_NAME)
 UBI_LOG_FILE = "launcher_log.txt"
 
 # Overridable via the CATALOG_URL config key for forks, self-hosted copies, and
@@ -446,6 +455,9 @@ IGNORE_EXES = {
     "robloxplayerlauncher.exe", "robloxplayerinstaller.exe",
     "robloxstudiobeta.exe", "robloxstudiolauncherbeta.exe",
     "bloxstrap.exe", "fishstrap.exe",
+    # Unreal Editor for Fortnite is installed in Fortnite's own folder. Editing
+    # isn't playing, as with Roblox Studio.
+    "unrealeditorfortnite-win64-shipping.exe",
     # Rockstar's launcher services and the per-game stubs that hand off to the
     # real executable. The launcher's own UI is a generic "Launcher.exe", which
     # is deliberately not listed here; Rockstar detection never relies on it.
@@ -810,12 +822,37 @@ def get_epic_mapping():
     return mapping
 
 
+def epic_uninstall_title(app_name):
+    """The name the new Epic launcher gave a game in Windows' installed apps."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+                            rf"\EpicGames-{app_name}") as key:
+            return _reg_value(key, "DisplayName")
+    except OSError:
+        return ""
+
+
+def refresh_epic_installs():
+    """Look for changes to the new Epic launcher's games. Does nothing where
+    only the old launcher is used."""
+    global EPIC_BY_DIR, EPIC_SANDBOX_BY_TITLE
+    if EPIC_INSTALLS.refresh():
+        games = [(folder, title[:MAX_TITLE_LEN], namespace)
+                 for folder, title, namespace in EPIC_INSTALLS.games]
+        EPIC_BY_DIR = {_normalised_dir(folder): title for folder, title, _ in games}
+        EPIC_SANDBOX_BY_TITLE = {title: namespace for _, title, namespace in games if namespace}
+
+
 def _reg_value(key, name):
     try:
         value, _ = winreg.QueryValueEx(key, name)
         return str(value).strip() if value else ""
     except OSError:
         return ""
+
+
+EPIC_INSTALLS = gsa_epic.EpicInstalls([EPIC_NEW_DIR], debug_log, epic_uninstall_title)
 
 
 def _enum_subkeys(hive, reg_path):
@@ -1765,7 +1802,7 @@ def epic_sandbox_id(launcher, game_title):
         matches = [i for i in EPIC_GAMES.values()
                    if i["title"] == game_title and i.get("namespace")]
         if not matches:
-            return "None"
+            return EPIC_SANDBOX_BY_TITLE.get(game_title, "None")
         return max(matches, key=lambda i: i["launched_at"])["namespace"]
 
 
@@ -2683,8 +2720,8 @@ def resolve_named_sources(processes, epic_title, running_exes=frozenset(),
 
     RetroArch leads: it only names a game while one is loaded, and otherwise
     the Steam build of RetroArch would be reported as a Steam game called
-    "RetroArch". Epic is next because its log names the game outright. Steam
-    follows because
+    "RetroArch". Epic is next because its log names the game outright; the new
+    Epic launcher's games are matched by install folder. Steam follows because
     RunningAppID is an exact signal from the client itself. Xbox sits below the
     registry-backed sources because a package root match is the broadest test
     here and should not outrank a precise one. Ubisoft follows Steam: a Ubisoft
@@ -2693,7 +2730,7 @@ def resolve_named_sources(processes, epic_title, running_exes=frozenset(),
     """
     sources = [
         ("RetroArch", lambda: find_retroarch_game(running_exes)),
-        ("Epic", lambda: epic_title),
+        ("Epic", lambda: epic_title or find_game_by_install_dir(processes, EPIC_BY_DIR)),
         ("Steam", lambda: find_steam_running_game()
             or find_game_by_install_dir(processes, STEAM_BY_DIR)),
         ("Ubisoft", ubisoft_active_title),
@@ -2818,6 +2855,7 @@ class CustomGameTracker(threading.Thread):
         if epic_enabled:
             reconcile_epic_games(running_exes, epic_window_alive)
             epic_title = epic_active_title()
+            refresh_epic_installs()
         if platform_enabled("Ubisoft"):
             reconcile_ubisoft_game(running_exes)
 
@@ -3062,6 +3100,15 @@ def build_diagnostic_report(remote=False):
         out.append("  these are installed games, the naming scheme has changed:")
         for _name in _unmatched[:10]:
             out.append(f"      {_name}")
+    if platform_enabled("Epic"):
+        out.append(f"  Epic, old launcher     : "
+                   f"{'log found' if os.path.isdir(EPIC_LOG_DIR) else 'not found'}")
+        if EPIC_INSTALLS.found():
+            out.append(f"  Epic, new launcher     : {len(EPIC_BY_DIR)} games")
+            for _root, _name in sorted(EPIC_BY_DIR.items(), key=lambda kv: kv[1])[:15]:
+                out.append(f"      {_name}  ({_mask_home(_root)})")
+        else:
+            out.append("  Epic, new launcher     : not found")
     with EPIC_LOCK:
         epic_tracked = [(i["title"], i["exe"], i["seen_exe"]) for i in EPIC_GAMES.values()]
     out.append(f"  Epic games tracked     : {len(epic_tracked)}")
@@ -3168,7 +3215,7 @@ def build_diagnostic_report(remote=False):
 
     # How each named source finds its game, for the report only.
     source_methods = {
-        "Epic": "launcher log",
+        "Epic": "log / install dir",
         "Steam": "running appid + manifests",
         "Ubisoft": "launcher log",
         "GOG": "registry + process",
@@ -5498,7 +5545,7 @@ def detect_installed_platforms():
                    if owner == "HoYoverse"}
 
     checks = {
-        "Epic": lambda: os.path.isdir(EPIC_MANIFEST_DIR),
+        "Epic": lambda: os.path.isdir(EPIC_MANIFEST_DIR) or os.path.isdir(EPIC_NEW_DIR),
         "Ubisoft": lambda: _reg_key_exists(
             winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Ubisoft\Launcher"),
         "GOG": lambda: any(_reg_key_exists(h, p) for h, p in GOG_REG_PATHS)

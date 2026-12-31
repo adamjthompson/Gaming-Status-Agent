@@ -33,6 +33,7 @@ On **Windows**:
 
 On **Linux**, with a [separate version](getting-started/linux.md):
 
+- Epic Games Launcher
 - Heroic (Epic, GOG, and Amazon)
 - Lutris
 - PCSX2

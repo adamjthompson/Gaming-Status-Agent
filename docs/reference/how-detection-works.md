@@ -3,7 +3,7 @@
 Gaming Status Agent uses whichever source knows the game's real name, in this order:
 
 1. **RetroArch** *(off by default)* — asks RetroArch for the loaded game over its network commands. It only answers while a game is loaded, so it can go first: that way the Steam copy of RetroArch reports the game rather than a Steam game called "RetroArch". See [Emulators](../using/emulators.md).
-2. **Epic** — reads the launcher log for game starts and the local manifests for real titles. Exits are detected by watching the game's process, because Epic's log does not reliably announce them.
+2. **Epic** — works with both Epic Games Launchers. For the new one (late 2026), reads its list of installed games and matches any process running from inside a game's folder. For the original, reads the launcher log for game starts and the local manifests for real titles; exits are detected by watching the game's process, because the log does not reliably announce them.
 3. **Steam** *(off by default)* — reads the appid Steam itself reports as running from its client registry key, and names it from the `appmanifest_*.acf` files across every Steam library on the machine.
 4. **GOG** — reads GOG Galaxy's registry entries. Matches on the game's executable, so it works even when a DRM-free game is started straight from a shortcut with Galaxy closed.
 5. **Battle.net** — reads Blizzard's uninstall entries for install locations, then matches any process running from inside one.

@@ -11,7 +11,7 @@ Gaming Status Agent publishes one sensor, `sensor.gsa_<device name>`, whose stat
 | `End Time` | Set when a session ends |
 | `Machine` | The computer's name, e.g. `GAMING-PC` |
 | `OS` | `Windows` or `Linux` |
-| `Epic Sandbox ID` | *(Windows)* The running Epic game's catalog ID, e.g. `9773aa1aa54f4f7b80e44bef04986cea`, or `None`. Gaming Status uses it to find the game's Epic achievements exactly |
+| `Epic Sandbox ID` | The running Epic game's catalog ID, e.g. `9773aa1aa54f4f7b80e44bef04986cea`, or `None` (always `None` for a game from Heroic). Gaming Status uses it to find the game's Epic achievements exactly |
 | `GOG Game ID` | The running GOG game's product ID, e.g. `1207658995`, or `None`. Gaming Status uses it to find the game's GOG achievements exactly |
 | `Console` | The system an emulator is running the game for, e.g. `Super Nintendo` for RetroArch or `PlayStation 2` for PCSX2, or `None` when there isn't one or it isn't known |
 | `Ubisoft Game ID` | *(Windows)* The running Ubisoft game's ID, e.g. `1713`, or `None` |

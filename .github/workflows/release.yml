@@ -54,7 +54,7 @@ jobs:
         run: |
           # The Windows exe and the Linux agent (and through it the Steam Deck
           # plugin) each ship a copy of these files. They must not drift.
-          foreach ($f in "gsa_server.py", "gsa_emulators.py") {
+          foreach ($f in "gsa_server.py", "gsa_emulators.py", "gsa_epic.py") {
             if ((Get-FileHash "windows/$f").Hash -ne (Get-FileHash "linux/$f").Hash) {
               Write-Error "windows/$f and linux/$f differ. Copy one over the other."
               exit 1
