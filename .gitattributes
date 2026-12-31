@@ -1,0 +1,6 @@
+# Linux line endings, on Windows too: the release's Linux zip is packed there.
+linux/** text eol=lf
+README.md text eol=lf
+LICENSE.md text eol=lf
+# windows/ and linux/ share files that must stay identical, byte for byte.
+*.py text eol=lf
