@@ -80,7 +80,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPDATE_STATE_FILE = os.path.join(CONFIG_DIR, "gsa_update.json")
 
 MAX_TITLE_LEN = 255
-MAX_ANCESTRY_DEPTH = 20
 SETTLE_TICKS = 2
 KEYRING_SERVICE = "gaming-status-agent"
 KEYRING_MARKER = "keyring:"
@@ -1236,7 +1235,7 @@ def heroic_enabled():
 
 
 def snapshot_processes():
-    """pid -> {name, exe, cmdline, ppid, created}, one enumeration per poll.
+    """pid -> {name, exe, cmdline, created}, one enumeration per poll.
 
     Empty when every platform is switched off, since nothing would read it.
     A process's exe is read only while a Heroic platform (Epic is one) is on:
@@ -1248,7 +1247,7 @@ def snapshot_processes():
     snapshot = {}
     if not any(platform_enabled(name) for name in PLATFORM_ORDER):
         return snapshot
-    attrs = ['pid', 'ppid', 'name', 'cmdline', 'create_time']
+    attrs = ['pid', 'name', 'cmdline', 'create_time']
     if heroic_enabled():
         attrs.append('exe')
     for proc in psutil.process_iter(attrs):
@@ -1264,26 +1263,9 @@ def snapshot_processes():
             "name": name,
             "exe": exe,
             "cmdline": [a for a in (info.get('cmdline') or []) if isinstance(a, str)],
-            "ppid": info.get('ppid') or 0,
             "created": info.get('create_time') or 0,
         }
     return snapshot
-
-
-def ancestor_pids(pid, snapshot):
-    info = snapshot.get(pid)
-    seen = {pid}
-    depth = 0
-    while info and info["ppid"] and info["ppid"] not in seen and depth < MAX_ANCESTRY_DEPTH:
-        parent = snapshot.get(info["ppid"])
-        # A parent created after its child is a reused PID, not the real parent.
-        if not parent or (parent["created"] and info["created"]
-                          and parent["created"] > info["created"]):
-            return
-        yield info["ppid"]
-        seen.add(info["ppid"])
-        info = parent
-        depth += 1
 
 
 def resolve_sources(snapshot):
@@ -2017,7 +1999,7 @@ def _build_diagnostics_reply(request_id):
     try:
         report = (DIAGNOSTIC_REPORT or build_diagnostic_report)()
     except Exception as e:
-        report = f"Diagnostics failed: {e}"
+        report = mask_home(f"Diagnostics failed: {e}")
     finally:
         with DIAGNOSTICS_LOCK:
             DIAGNOSTICS_STATE.update(running=False, last=time.time())
@@ -2405,6 +2387,21 @@ def connection_lines():
     return lines
 
 
+def mask_home(text):
+    """Text with the user's home folder (and so their user name) replaced by ~,
+    for the shareable diagnostics report."""
+    # Some distributions make /home a link to /var/home.
+    for folder in {HOME, os.path.realpath(HOME)}:
+        parts = [part for part in folder.split("/") if part]
+        if not parts:
+            continue
+        # Either slash, as Wine's paths have, but not a folder that only starts
+        # with the same name, or one inside another folder.
+        pattern = "".join(r"[\\/]+" + re.escape(part) for part in parts)
+        text = re.sub(rf"(?<![\w.~\\/-]){pattern}(?![\w$@+&~-]|\.\w)", "~", text)
+    return text
+
+
 def build_diagnostic_report():
     out = [f"Gaming Status Agent for Linux {GSA_VERSION}",
            f"Config: {CONFIG_FILE}",
@@ -2509,7 +2506,7 @@ def build_diagnostic_report():
                "Would publish: Offline (no game detected)")
     with STATE_LOCK:
         out.append(f"Currently published: {GLOBAL_STATE['game']} on {GLOBAL_STATE['launcher']}")
-    return "\n".join(out)
+    return mask_home("\n".join(out))
 
 
 # --- AUTOSTART ---
@@ -3039,7 +3036,7 @@ def show_diagnostics_ui():
         try:
             text.insert(tk.END, build_diagnostic_report())
         except Exception as e:
-            text.insert(tk.END, f"Diagnostics failed: {e}")
+            text.insert(tk.END, mask_home(f"Diagnostics failed: {e}"))
         text.config(state=tk.DISABLED)
 
     tk.Button(win, text="Refresh", command=refresh, width=15).pack(pady=(0, 10))

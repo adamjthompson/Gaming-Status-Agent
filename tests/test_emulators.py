@@ -299,7 +299,7 @@ def test_the_linux_agent_reports_an_emulator(monkeypatch):
     for label, key in gsa_linux.PLATFORM_ENABLE_KEYS.items():
         monkeypatch.setitem(gsa_linux.CONFIG, key, label == "PPSSPP")
     snapshot = {7: {"name": "PPSSPPSDL", "cmdline": ["PPSSPPSDL", "/roms/Lumines.iso"],
-                    "exe": "", "ppid": 1, "created": 5.0}}
+                    "exe": "", "created": 5.0}}
     assert gsa_linux.resolve_sources(snapshot) == [("PPSSPP", "Lumines")]
     assert gsa_linux.console_for("PPSSPP", "Lumines") == "PSP"
 
@@ -313,7 +313,7 @@ def test_the_linux_agent_reads_what_an_apprun_really_is(monkeypatch, name):
 
     class Process:
         def __init__(self, pid, name, cmdline, exe):
-            self.info = {"pid": pid, "ppid": 1, "name": name, "cmdline": cmdline,
+            self.info = {"pid": pid, "name": name, "cmdline": cmdline,
                          "create_time": 5.0}
             self._exe = exe
 
