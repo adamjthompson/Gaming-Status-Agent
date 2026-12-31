@@ -20,6 +20,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
+        python: ["3.14"]
+        include:
+          # Most Linux distributions come with an older Python.
+          - os: ubuntu-latest
+            python: "3.12"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -29,7 +34,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python }}
 
       - name: Install dependencies
         run: |
