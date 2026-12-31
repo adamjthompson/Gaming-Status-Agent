@@ -214,7 +214,7 @@ jobs:
             # releases/latest, where the agents look for updates.
             $pre = @()
             if ($env:TAG -cmatch '[a-z]$') { $pre = @("--prerelease") }
-            gh release create $env:TAG @files @pre --title "Gaming Status Agent $env:TAG" `
+            gh release create $env:TAG @files @pre --title "$env:TAG" `
               --notes "Builds: Windows $env:WIN_VERSION · Linux $env:LINUX_VERSION · Steam Deck $env:DECKY_VERSION" --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
