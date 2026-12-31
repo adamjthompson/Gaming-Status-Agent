@@ -30,6 +30,9 @@
     "tslib": "^2.7.0"
   },
   "pnpm": {
+    "overrides": {
+      "@rollup/plugin-commonjs": "^29.1.2"
+    },
     "peerDependencyRules": {
       "ignoreMissing": ["react", "react-dom"]
     }
