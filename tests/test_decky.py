@@ -73,10 +73,10 @@ def test_update_check_reads_the_plugins_version_from_the_agents_releases(plugin,
     assert gsa.current_version() == PLUGIN_VERSION
     response = MagicMock()
     response.__enter__.return_value.read.return_value = json.dumps(
-        {"tag": "2027.1.1", "windows": "9.9.9", "linux": "8.8.8", "decky": "0.6.0"}).encode()
+        {"tag": "2027.1.1", "windows": "9.9.9", "linux": "8.8.8", "decky": "7.7.7"}).encode()
     monkeypatch.setattr(gsa.urllib.request, "urlopen", MagicMock(return_value=response))
     latest, tag = gsa.fetch_latest_version()
-    assert (latest, tag) == ("0.6.0", "2027.1.1")
+    assert (latest, tag) == ("7.7.7", "2027.1.1")
     assert gsa._set_update_info(latest, tag)
     assert gsa.release_url() == f"{releases}/tag/2027.1.1"
 
