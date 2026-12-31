@@ -1,7 +1,11 @@
+import json
+import os
 import ssl
+import sys
 import urllib.request
 from unittest.mock import MagicMock
 
+import gsa_epic
 import gsa_linux as gsa
 import gsa_server
 import pytest
@@ -51,3 +55,93 @@ def test_mqtt_over_tls_checks_the_broker(monkeypatch, ca_cert):
         context = client.tls_set_context.call_args.args[0]
         assert context.verify_mode == ssl.CERT_REQUIRED
         assert context.check_hostname
+
+
+# --- Epic Games Launcher ---
+linux_paths = pytest.mark.skipif(sys.platform == "win32", reason="uses Linux paths")
+
+
+@pytest.fixture
+def epic(monkeypatch, tmp_path):
+    """Adds games to the launcher's list, in its own folder or its Flatpak's."""
+    roots = [tmp_path / "share" / "com.epicgames.eglv2", tmp_path / "flatpak"]
+    monkeypatch.setattr(gsa, "EPIC_INSTALLS",
+                        gsa_epic.EpicInstalls(map(str, roots), gsa.debug_log))
+    monkeypatch.setattr(gsa, "EPIC_GAMES", [])
+    monkeypatch.setattr(gsa, "EPIC_SANDBOX_BY_TITLE", {})
+    monkeypatch.setattr(gsa, "HEROIC_ROOTS", [str(tmp_path / "heroic")])
+    monkeypatch.setattr(gsa, "HEROIC_GAMES", [])
+    monkeypatch.setattr(gsa, "HEROIC_BY_APP", {})
+    monkeypatch.setattr(gsa, "_HEROIC_SIGNATURE", [None])
+    for key in gsa.PLATFORM_ENABLE_KEYS.values():
+        monkeypatch.setitem(gsa.CONFIG, key, key == "ENABLE_EPIC")
+
+    def add(folder, title, namespace="ns", root=0):
+        library = roots[root] / "cache" / "prod" / "account" / "me" / "library-cache.json"
+        library.parent.mkdir(parents=True, exist_ok=True)
+        library.write_text(json.dumps(
+            {"items": [{"title": title, "appId": {"itemId": title}}] if title else []}))
+        with open(roots[root] / gsa_epic.INSTALL_LIST, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "installationId": f"id-{folder}", "complete": True, "dir": str(folder),
+                "platform": "Windows", "namespace": namespace, "itemId": title,
+                "artifactId": "app", "version": "1.0"}) + "\n")
+
+    add.roots = roots
+    return add
+
+
+def epic_running(*cmdline, name="game.exe", exe="/proton/files/bin/wine64"):
+    snapshot = {10: {"name": name, "exe": exe, "cmdline": list(map(str, cmdline)),
+                     "ppid": 1, "created": 1.0}}
+    return dict(gsa.resolve_sources(snapshot))["Epic"]
+
+
+@linux_paths
+@pytest.mark.parametrize("root", [0, 1], ids=["AppImage or package", "Flatpak"])
+def test_an_epic_launcher_game_is_found_under_proton(epic, root):
+    # A Flatpak's folder may not exist outside it.
+    epic("/home/deck/Games/Fortnite", "Fortnite", namespace="fn", root=root)
+    exe = "FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe"
+    assert epic_running(f"/home/deck/Games/Fortnite/{exe}", "-eglv2") == "Fortnite"
+    wine = "Z:\\home\\deck\\Games\\Fortnite\\" + exe.replace("/", "\\")
+    assert epic_running(wine) == "Fortnite"
+    assert epic_running(f"/home/deck/Games/Fortnite 2/{exe}") is None
+    assert gsa._payload("Fortnite", "Epic", "", "", "me")["Epic Sandbox ID"] == "fn"
+    assert gsa._payload("Fortnite", "Steam", "", "", "me")["Epic Sandbox ID"] == "None"
+    # The launcher's own processes aren't the game.
+    assert epic_running("proton", "waitforexitandrun", f"/home/deck/Games/Fortnite/{exe}",
+                        name="python3") is None
+
+
+@linux_paths
+def test_a_native_epic_game_behind_a_symlink_is_found(epic, tmp_path):
+    real = tmp_path / "var-home" / "Game"
+    real.mkdir(parents=True)
+    os.symlink(tmp_path / "var-home", tmp_path / "home")
+    epic(tmp_path / "home" / "Game", "Game")
+    assert epic_running("./game", exe=os.path.realpath(real / "game")) == "Game"
+    assert epic_running(tmp_path / "home" / "Game" / "game", exe="") == "Game"
+
+
+@linux_paths
+def test_an_epic_name_is_kept_when_the_launcher_forgets_it(epic):
+    epic("/games/GameXyZ12", "Real Name")
+    assert epic_running("/games/GameXyZ12/a.exe") == "Real Name"
+    epic("/games/Other", "")
+    assert epic_running("/games/GameXyZ12/a.exe") == "Real Name"
+    assert epic_running("/games/Other/a.exe") == "Other"
+
+
+@linux_paths
+def test_heroic_epic_games_still_work(epic, tmp_path):
+    folder = tmp_path / "Heroic" / "Celeste"
+    folder.mkdir(parents=True)
+    listed = tmp_path / "heroic" / "legendaryConfig" / "legendary"
+    listed.mkdir(parents=True)
+    (listed / "installed.json").write_text(json.dumps(
+        {"Salt": {"app_name": "Salt", "install_path": str(folder), "title": "Celeste"}}))
+    epic("/games/Other", "Other")
+    path = os.path.join(os.path.realpath(folder), "Celeste.exe")
+    assert epic_running(path) == "Celeste"
+    assert epic_running("/games/Other/a.exe") == "Other"

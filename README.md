@@ -28,6 +28,7 @@ over MQTT, or from anywhere through a
 Home Assistant discovers the sensor automatically. No YAML required. 
 
 A separate Linux version covers the following (see [Install on Linux](https://adamjthompson.github.io/Gaming-Status-Agent/getting-started/linux/)):
+- Epic Games Launcher
 - Heroic (Epic, GOG, and Amazon)
 - Lutris
 - PCSX2

@@ -28,6 +28,7 @@ VERSION = re.compile(r"\d+\.\d+\.\d+")
 # After a dependency update that changes the panel, raise the version by hand.
 PLUGIN_PATHS = (
     "linux/gsa_linux.py", "linux/gsa_server.py", "linux/gsa_emulators.py",
+    "linux/gsa_epic.py",
     "decky/main.py", "decky/src", "decky/plugin.json", "decky/requirements-vendor.txt",
 )
 

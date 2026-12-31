@@ -7,6 +7,7 @@ Assistant and the Gaming Status integration treat both the same way.
 
 Detects:
   - Steam games, native and Proton (Steam's reaper names the AppId)
+  - Epic games, from the Epic Games Launcher for Linux (gsa_epic.py)
   - Heroic games, reported as Epic, GOG or Amazon Games
   - Lutris games (the game name Lutris hands to the launched process)
   - PCSX2 and RPCS3 games, asked over each emulator's PINE socket
@@ -43,10 +44,11 @@ import paho.mqtt.client as mqtt
 import psutil
 
 import gsa_emulators
+import gsa_epic
 import gsa_server
 from gsa_emulators import clean_rom_title
 
-GSA_VERSION = "1.5.1"
+GSA_VERSION = "1.6.0"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -100,6 +102,12 @@ HEROIC_ROOTS = [
     os.path.join(HOME, ".config", "heroic"),
     os.path.join(HOME, ".var", "app", "com.heroicgameslauncher.hgl", "config", "heroic"),
 ]
+# The Epic Games Launcher: AppImage or package, then Flatpak.
+EPIC_ROOTS = [
+    os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"),
+                 gsa_epic.DATA_DIR_NAME),
+    os.path.join(HOME, ".var", "app", "com.epicgames.launcher", "data", gsa_epic.DATA_DIR_NAME),
+]
 
 # Steam installs these as apps, but they are tools that run games, not games.
 STEAM_TOOL_PREFIXES = ("proton", "steam linux runtime", "steamworks common redistributables")
@@ -118,6 +126,8 @@ IGNORE_NAMES = {
 # Process name -> the label it launches for. Used only for diagnostics: Heroic
 # games are matched by install folder and Lutris by its own variables.
 LAUNCHER_PROCESSES = {"steam": "Steam", "heroic": "Heroic", "lutris": "Lutris",
+                      "epicgameslauncher": "Epic Games Launcher",
+                      "egl-bin": "Epic Games Launcher",
                       "pcsx2-qt": "PCSX2", "pcsx2": "PCSX2", "rpcs3": "RPCS3",
                       "retroarch": "RetroArch"}
 
@@ -211,7 +221,7 @@ PLATFORM_ORDER = (*sorted((name for name in PLATFORM_ENABLE_KEYS if name != "Cus
 
 PLATFORM_NOTES = {
     "Amazon Games": "via Heroic",
-    "Epic": "via Heroic",
+    "Epic": "Epic Games Launcher or Heroic",
     "GOG": "via Heroic",
     "Steam": "native and Proton",
     "PCSX2": "needs PINE enabled in PCSX2",
@@ -241,6 +251,11 @@ HEROIC_BY_APP = {}
 # Game title -> GOG product ID (Heroic's app name for GOG games), published as
 # "GOG Game ID" so Gaming Status can find the game's GOG achievements exactly.
 GOG_ID_BY_TITLE = {}
+# [(install dir with trailing slash, title, "Epic")] from the Epic Games
+# Launcher, and game title -> CatalogNamespace, published as "Epic Sandbox ID"
+# so Gaming Status can find the game's Epic achievements exactly.
+EPIC_GAMES = []
+EPIC_SANDBOX_BY_TITLE = {}
 # Extra detection sources added by a host that imports this module, as
 # [(launcher label, fn returning a title or None)]. The Decky plugin adds one
 # for Steam's non-Steam shortcuts. Empty when run on its own.
@@ -586,6 +601,28 @@ def find_steam_game(snapshot):
     return None
 
 
+# --- EPIC GAMES LAUNCHER ---
+EPIC_INSTALLS = gsa_epic.EpicInstalls(EPIC_ROOTS, debug_log)
+
+
+def find_epic_game(snapshot):
+    """Title of a running game the Epic Games Launcher installed, or None."""
+    global EPIC_GAMES, EPIC_SANDBOX_BY_TITLE
+    if EPIC_INSTALLS.refresh():
+        games = {}
+        for folder, title, _ in EPIC_INSTALLS.games:
+            # A game's command line has the folder as the launcher knows it,
+            # and its exe has any symlinks resolved. A Flatpak's folder may
+            # not exist outside it, so that isn't checked.
+            for path in (os.path.join(os.path.normpath(folder), ""), _normalised_dir(folder)):
+                games[path] = (path, title[:MAX_TITLE_LEN], "Epic")
+        EPIC_GAMES = sorted(games.values(), key=lambda g: len(g[0]), reverse=True)
+        EPIC_SANDBOX_BY_TITLE = {title[:MAX_TITLE_LEN]: namespace
+                                 for _, title, namespace in EPIC_INSTALLS.games if namespace}
+    found = find_by_install_dir(snapshot, EPIC_GAMES)
+    return found[0] if found else None
+
+
 # --- HEROIC (Epic, GOG, Amazon) ---
 def find_heroic_roots():
     """Every Heroic config folder present. Native and Flatpak installs can
@@ -737,6 +774,20 @@ def process_paths(info):
     return paths
 
 
+def find_by_install_dir(snapshot, games):
+    """(title, label) of the game a running process points into, or None."""
+    if not games:
+        return None
+    for info in snapshot.values():
+        if info["name"] in IGNORE_NAMES:
+            continue
+        for path in process_paths(info):
+            for install_dir, title, label in games:
+                if path.startswith(install_dir) and platform_enabled(label):
+                    return title, label
+    return None
+
+
 def find_heroic_game(snapshot):
     """(title, label) of a running Heroic game.
 
@@ -747,13 +798,9 @@ def find_heroic_game(snapshot):
     refresh_heroic_games()
     if not HEROIC_GAMES and not HEROIC_BY_APP:
         return None
-    for info in snapshot.values():
-        if info["name"] in IGNORE_NAMES:
-            continue
-        for path in process_paths(info):
-            for install_dir, title, label in HEROIC_GAMES:
-                if path.startswith(install_dir) and platform_enabled(label):
-                    return title, label
+    found = find_by_install_dir(snapshot, HEROIC_GAMES)
+    if found:
+        return found
     for pid, info in snapshot.items():
         if info["name"] in IGNORE_NAMES:
             continue
@@ -1192,8 +1239,8 @@ def snapshot_processes():
     """pid -> {name, exe, cmdline, ppid, created}, one enumeration per poll.
 
     Empty when every platform is switched off, since nothing would read it.
-    A process's exe is read only while a Heroic platform is on: Heroic's
-    install-folder match is the only detector that needs everyone's, and
+    A process's exe is read only while a Heroic platform (Epic is one) is on:
+    the install-folder match is the only detector that needs everyone's, and
     reading it for another user's or the kernel's processes fails one process
     at a time. An AppImage that runs as "AppRun" or "AppRun.wrapped" is the
     exception: its exe is the only thing that names the program.
@@ -1247,8 +1294,8 @@ def resolve_sources(snapshot):
     RetroArch leads: it only names a game while one is loaded, and otherwise
     the Steam build of RetroArch would be reported as a Steam game called
     "RetroArch". Steam is next: its AppId is exact, and a Steam game started
-    from Lutris or Heroic is still a Steam game. Heroic's install-folder match
-    is next, then Lutris, then the PINE emulators, then any EXTERNAL_SOURCES a
+    from Lutris or Heroic is still a Steam game. The Epic Games Launcher's and
+    Heroic's install-folder matches are next, then Lutris, then the PINE emulators, then any EXTERNAL_SOURCES a
     host added (the Decky plugin's non-Steam shortcuts), then Custom rules as
     the catch-all. The poller and diagnostics both walk this list, so the
     report never disagrees with what is published.
@@ -1275,7 +1322,8 @@ def iter_sources(snapshot):
     # Heroic's lists are only read (and its folders matched) while one of
     # its platforms is on.
     if heroic_enabled():
-        heroic = run("Heroic", lambda: find_heroic_game(snapshot))
+        epic = run("Epic", lambda: find_epic_game(snapshot)) if platform_enabled("Epic") else None
+        heroic = (epic, "Epic") if epic else run("Heroic", lambda: find_heroic_game(snapshot))
         for label in HEROIC_LABELS:
             if platform_enabled(label):
                 yield label, (heroic[0] if heroic and heroic[1] == label else None)
@@ -1305,6 +1353,15 @@ def gog_game_id(launcher, game_title):
     return GOG_ID_BY_TITLE.get(game_title, "None")
 
 
+def epic_sandbox_id(launcher, game_title):
+    """The "Epic Sandbox ID" payload value: the running game's CatalogNamespace
+    when it came from the Epic Games Launcher, else "None". Heroic's list of
+    installed games doesn't have it."""
+    if launcher != "Epic":
+        return "None"
+    return EPIC_SANDBOX_BY_TITLE.get(game_title, "None")
+
+
 def _payload(game_title, launcher, start_time, end_time, profile, running=True):
     """A sensor state. Agent Status tells idle ("Offline" while running) from
     stopped ("Offline" in the last will or on Quit), which nothing reading the
@@ -1317,6 +1374,7 @@ def _payload(game_title, launcher, start_time, end_time, profile, running=True):
         "End Time": end_time,
         "Machine": MACHINE_NAME,
         "OS": "Linux",
+        "Epic Sandbox ID": epic_sandbox_id(launcher, game_title),
         "GOG Game ID": gog_game_id(launcher, game_title),
         "Console": console_for(launcher, game_title),
         "Agent": SERVER_AGENT,
@@ -2389,6 +2447,12 @@ def build_diagnostic_report():
                f"Amazon {HEROIC_SCAN_INFO['Amazon Games']}")
 
     snapshot = snapshot_processes()
+    if platform_enabled("Epic"):
+        find_epic_game(snapshot)
+        out.append(f"Epic Games Launcher: {', '.join(EPIC_INSTALLS.found()) or 'not found'}")
+        out.append(f"  installed: {len(EPIC_INSTALLS.games)}")
+        for folder, title, _ in EPIC_INSTALLS.games[:15]:
+            out.append(f"    {title}  ({folder})")
     running = {LAUNCHER_PROCESSES[i["name"]] for i in snapshot.values()
                if i["name"] in LAUNCHER_PROCESSES}
     running.update(label for label in gsa_emulators.LINUX_EMULATORS
