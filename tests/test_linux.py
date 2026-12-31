@@ -1,6 +1,7 @@
 import json
 import os
 import ssl
+import sys
 import urllib.request
 from unittest.mock import MagicMock
 
@@ -57,6 +58,9 @@ def test_mqtt_over_tls_checks_the_broker(monkeypatch, ca_cert):
 
 
 # --- Epic Games Launcher ---
+linux_paths = pytest.mark.skipif(sys.platform == "win32", reason="uses Linux paths")
+
+
 @pytest.fixture
 def epic(monkeypatch, tmp_path):
     """Adds games to the launcher's list, in its own folder or its Flatpak's."""
@@ -93,6 +97,7 @@ def epic_running(*cmdline, name="game.exe", exe="/proton/files/bin/wine64"):
     return dict(gsa.resolve_sources(snapshot))["Epic"]
 
 
+@linux_paths
 @pytest.mark.parametrize("root", [0, 1], ids=["AppImage or package", "Flatpak"])
 def test_an_epic_launcher_game_is_found_under_proton(epic, root):
     # A Flatpak's folder may not exist outside it.
@@ -109,6 +114,7 @@ def test_an_epic_launcher_game_is_found_under_proton(epic, root):
                         name="python3") is None
 
 
+@linux_paths
 def test_a_native_epic_game_behind_a_symlink_is_found(epic, tmp_path):
     real = tmp_path / "var-home" / "Game"
     real.mkdir(parents=True)
@@ -118,6 +124,7 @@ def test_a_native_epic_game_behind_a_symlink_is_found(epic, tmp_path):
     assert epic_running(tmp_path / "home" / "Game" / "game", exe="") == "Game"
 
 
+@linux_paths
 def test_an_epic_name_is_kept_when_the_launcher_forgets_it(epic):
     epic("/games/GameXyZ12", "Real Name")
     assert epic_running("/games/GameXyZ12/a.exe") == "Real Name"
@@ -126,6 +133,7 @@ def test_an_epic_name_is_kept_when_the_launcher_forgets_it(epic):
     assert epic_running("/games/Other/a.exe") == "Other"
 
 
+@linux_paths
 def test_heroic_epic_games_still_work(epic, tmp_path):
     folder = tmp_path / "Heroic" / "Celeste"
     folder.mkdir(parents=True)

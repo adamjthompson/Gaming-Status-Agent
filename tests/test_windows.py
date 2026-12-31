@@ -149,7 +149,7 @@ def epic(monkeypatch, tmp_path):
         [str(data)], gsa.debug_log, gsa.epic_uninstall_title))
     monkeypatch.setattr(gsa, "EPIC_BY_DIR", {})
     monkeypatch.setattr(gsa, "EPIC_SANDBOX_BY_TITLE", {})
-    monkeypatch.setattr(gsa.winreg, "OpenKey", open_key)
+    monkeypatch.setattr(gsa, "winreg", MagicMock(OpenKey=open_key))
     monkeypatch.setattr(gsa, "_reg_value", lambda app, _name: names[app])
 
     def add(*records):
