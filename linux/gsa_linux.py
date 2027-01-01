@@ -2961,7 +2961,7 @@ def show_custom_games_ui():
     win = tk.Toplevel(ROOT)
     OPEN_WINDOWS["custom_games"] = win
     win.title("Gaming Status Agent - Custom Games")
-    win.geometry("560x360")
+    win.geometry("620x360")
     win.protocol("WM_DELETE_WINDOW", lambda: (OPEN_WINDOWS.pop("custom_games", None), win.destroy()))
 
     columns = ('title', 'type', 'target', 'match')
@@ -2990,7 +2990,7 @@ def show_custom_games_ui():
         rule = {} if index is None else custom_game_rule(CONFIG["CUSTOM_GAMES"][index])
         rule_win = tk.Toplevel(win)
         rule_win.title("Add Custom Game" if index is None else "Edit Custom Game")
-        rule_win.geometry("400x300")
+        rule_win.geometry("460x300")
 
         def choice(value, choices):
             return value if value in choices else choices[0]
