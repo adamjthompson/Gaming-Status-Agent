@@ -529,12 +529,23 @@ NON_GAME_EXES = {
     "sublime_text.exe", "devenv.exe", "idea64.exe", "pycharm64.exe",
     "winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe",
     "msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe",
-    "vivaldi.exe", "discord.exe", "slack.exe", "teams.exe", "ms-teams.exe",
+    "vivaldi.exe", "librewolf.exe", "waterfox.exe", "floorp.exe", "thorium.exe",
+    "iexplore.exe", "duckduckgo.exe", "thunderbird.exe", "olk.exe",
+    "discord.exe", "slack.exe", "teams.exe", "ms-teams.exe",
+    "telegram.exe", "whatsapp.exe", "whatsapp.root.exe",
     "explorer.exe", "cmd.exe", "powershell.exe", "pwsh.exe",
     "windowsterminal.exe", "conhost.exe", "taskmgr.exe", "mmc.exe",
     "regedit.exe", "acrord32.exe", "acrobat.exe", "wordpad.exe",
     "python.exe", "pythonw.exe", "obs64.exe", "spotify.exe",
+    # The browsers installed on this computer are added at startup: see
+    # add_registered_browsers().
 }
+
+# Every browser that can be the default one registers itself here.
+BROWSER_REG_PATHS = (
+    (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Clients\StartMenuInternet"),
+    (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Clients\StartMenuInternet"),
+)
 
 BROWSER_SUFFIXES = (
     " - google chrome", " - mozilla firefox", " - microsoft edge",
@@ -877,6 +888,24 @@ def _enum_subkeys(hive, reg_path):
                     continue
     except OSError:
         return
+
+
+def add_registered_browsers():
+    """Add the browsers Windows knows about to NON_GAME_EXES. This covers ones
+    with a name too short or too common to list there, such as Zen and Arc."""
+    found = set()
+    for hive, reg_path in BROWSER_REG_PATHS:
+        for _, sub in _enum_subkeys(hive, reg_path):
+            try:
+                with winreg.OpenKey(sub, r"shell\open\command") as key:
+                    command = _reg_value(key, "")
+            except OSError:
+                continue
+            match = re.match(r'"?([^"]*?\.exe)(?:["\s]|$)', command, re.IGNORECASE)
+            if match:
+                found.add(re.split(r"[\\/]", match.group(1))[-1].lower())
+    # Opera registers its "launcher.exe", a name games use too.
+    NON_GAME_EXES.update(found - GENERIC_EXE_NAMES - set(KNOWN_GAME_EXES))
 
 
 def _normalised_dir(path):
@@ -2946,15 +2975,22 @@ def plaintext_login_warning():
     return ""
 
 
-_HOME_DIR = os.path.normcase(os.path.expanduser("~"))
+HOME_DIR = os.path.expanduser("~")
 
 
-def _mask_home(path):
-    """A path with the user's profile folder (and so their Windows user name)
+def mask_home(text):
+    """Text with the user's profile folder (and so their Windows user name)
     replaced by %USERPROFILE%, for the shareable diagnostics report."""
-    if path and _HOME_DIR and os.path.normcase(path).startswith(_HOME_DIR):
-        return "%USERPROFILE%" + path[len(_HOME_DIR):]
-    return path
+    for folder in {HOME_DIR, os.path.realpath(HOME_DIR)}:
+        parts = re.split(r"[\\/]+", folder.rstrip("\\/"))
+        if len(parts) < 2:
+            continue  # a whole drive
+        # Either slash, doubled as error messages do, and any letter case, but
+        # not a folder that only starts with the same name.
+        pattern = r"[\\/]+".join(re.escape(part) for part in parts)
+        text = re.sub(rf"(?<!\w){pattern}(?![\w$@+&~-]|\.\w)", "%USERPROFILE%", text,
+                      flags=re.IGNORECASE)
+    return text
 
 
 def build_diagnostic_report(remote=False):
@@ -3106,7 +3142,7 @@ def build_diagnostic_report(remote=False):
         if EPIC_INSTALLS.found():
             out.append(f"  Epic, new launcher     : {len(EPIC_BY_DIR)} games")
             for _root, _name in sorted(EPIC_BY_DIR.items(), key=lambda kv: kv[1])[:15]:
-                out.append(f"      {_name}  ({_mask_home(_root)})")
+                out.append(f"      {_name}  ({_root})")
         else:
             out.append("  Epic, new launcher     : not found")
     with EPIC_LOCK:
@@ -3183,7 +3219,7 @@ def build_diagnostic_report(remote=False):
             exe_path = psutil.Process(pid).exe()
         except Exception:
             exe_path = ""
-        out.append(f"  path   : {_mask_home(exe_path) or '<unreadable>'}")
+        out.append(f"  path   : {exe_path or '<unreadable>'}")
         if exe_path and platform_enabled("Xbox"):
             resolved = os.path.normcase(os.path.abspath(exe_path))
             package = next((pkg for root, pkg in XBOX_OTHER_ROOTS.items()
@@ -3322,7 +3358,7 @@ def build_diagnostic_report(remote=False):
         out.append("  attributed to it.")
 
     out.append("")
-    return "\n".join(out)
+    return mask_home("\n".join(out))
 
 
 # --- SERVICE MANAGEMENT ---
@@ -4101,7 +4137,7 @@ def _build_diagnostics_reply(request_id):
     try:
         report = build_diagnostic_report(remote=True)
     except Exception as e:
-        report = f"Diagnostics failed: {e}"
+        report = mask_home(f"Diagnostics failed: {e}")
     finally:
         with DIAGNOSTICS_LOCK:
             DIAGNOSTICS_STATE.update(running=False, last=time.time())
@@ -5343,7 +5379,7 @@ def show_diagnostics_ui():
             report = build_diagnostic_report()
         except Exception as e:
             debug_log(f"Diagnostics failed: {e}")
-            report = f"Diagnostics failed: {e}"
+            report = mask_home(f"Diagnostics failed: {e}")
         ROOT.after(0, lambda: set_report(report))
 
     def refresh():
@@ -5833,6 +5869,7 @@ def main():
     debug_log(f"=== GAMING STATUS AGENT {GSA_VERSION} LAUNCHED ===")
     finish_pending_update()
     apply_window_icon()
+    add_registered_browsers()
     check_initial_config()
     repair_startup_entry()
     # Built before the services so the saved result is already there when MQTT

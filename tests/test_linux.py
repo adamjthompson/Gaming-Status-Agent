@@ -93,7 +93,7 @@ def epic(monkeypatch, tmp_path):
 
 def epic_running(*cmdline, name="game.exe", exe="/proton/files/bin/wine64"):
     snapshot = {10: {"name": name, "exe": exe, "cmdline": list(map(str, cmdline)),
-                     "ppid": 1, "created": 1.0}}
+                     "created": 1.0}}
     return dict(gsa.resolve_sources(snapshot))["Epic"]
 
 
@@ -145,3 +145,58 @@ def test_heroic_epic_games_still_work(epic, tmp_path):
     path = os.path.join(os.path.realpath(folder), "Celeste.exe")
     assert epic_running(path) == "Celeste"
     assert epic_running("/games/Other/a.exe") == "Other"
+
+
+# --- The user name in the diagnostics report ---
+@pytest.mark.parametrize("text, masked", [
+    ("root: /home/bob/.steam (3)", "root: ~/.steam (3)"),
+    ("'/home/bob', /home/bob", "'~', ~"),
+    ("in /var/home/bob/x", "in ~/x"),
+    ("file:///home/bob/x", "file:~/x"),
+    (r"Z:\home\bob\x.exe", r"Z:~\x.exe"),
+    ("in /home/bob.", "in ~."),
+    ("/home/bobby/x", None),
+    ("/home/bob.old/x", None),
+    ("/home/bob-2/x", None),
+    ("/mnt/home/bob/x", None),
+    ("/home/Bob/x", None),
+    ("bob is playing", None),
+])
+def test_the_home_folder_is_masked(monkeypatch, text, masked):
+    monkeypatch.setattr(gsa, "HOME", "/home/bob")
+    monkeypatch.setattr(gsa.os.path, "realpath", lambda path: "/var" + path)
+    assert gsa.mask_home(text) == (masked or text)
+
+
+@pytest.mark.parametrize("home", ["/", ""])
+def test_no_home_folder_masks_nothing(monkeypatch, home):
+    monkeypatch.setattr(gsa, "HOME", home)
+    monkeypatch.setattr(gsa.os.path, "realpath", lambda path: path)
+    assert gsa.mask_home("/usr/bin/steam a/b") == "/usr/bin/steam a/b"
+
+
+def test_the_report_leaves_out_the_user_name(monkeypatch):
+    monkeypatch.setattr(gsa, "HOME", "/home/bob")
+    monkeypatch.setattr(gsa, "CONFIG_FILE", "/home/bob/.config/gsa_config.json")
+    monkeypatch.setattr(gsa, "snapshot_processes", lambda: {})
+    monkeypatch.setitem(gsa.STEAM_SCAN_INFO, "libraries", ["/home/bob/SteamLibrary"])
+    report = gsa.build_diagnostic_report()
+    assert "library: ~/SteamLibrary" in report
+    assert "bob" not in report
+
+
+# --- Processes ---
+def test_only_what_is_used_is_read_about_each_process(monkeypatch):
+    asked = []
+
+    def process_iter(attrs):
+        asked.extend(attrs)
+        return [MagicMock(info={"pid": 5, "name": "Steam", "cmdline": ["steam"],
+                                "create_time": 1.0})]
+
+    monkeypatch.setattr(gsa.psutil, "process_iter", process_iter)
+    monkeypatch.setattr(gsa, "platform_enabled", lambda name: name == "Steam")
+    assert gsa.snapshot_processes() == {
+        5: {"name": "steam", "exe": "", "cmdline": ["steam"], "created": 1.0}}
+    # psutil looks each process up a second time for this one.
+    assert "ppid" not in asked

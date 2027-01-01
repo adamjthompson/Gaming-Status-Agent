@@ -275,3 +275,95 @@ def test_a_remote_report_hides_titles_nothing_was_found_for(monkeypatch):
     for report in (here, remote):
         assert "Rayman Legends" in report
         assert "My mail" not in report
+
+
+# --- Programs that are never games ---
+@pytest.mark.parametrize("exe", ["librewolf.exe", "thunderbird.exe", "olk.exe", "telegram.exe"])
+def test_a_browser_or_mail_window_is_never_a_game(monkeypatch, exe):
+    monkeypatch.setattr(gsa, "ACTIVE_LAUNCHERS", {"playnite.desktopapp.exe": "Playnite"})
+    snapshot = {1: (0, "playnite.desktopapp.exe", 1), 2: (1, exe, 2), 3: (1, "game.exe", 2)}
+    assert gsa.find_launcher_ancestor(3, snapshot) == "Playnite"
+    assert gsa.find_launcher_ancestor(2, snapshot) is None
+
+
+@pytest.fixture
+def browsers(monkeypatch):
+    """Registers browsers by the command that opens them (None: unreadable)."""
+    monkeypatch.setattr(gsa, "NON_GAME_EXES", set(gsa.NON_GAME_EXES))
+
+    def register(*commands, hive=0):
+        monkeypatch.setattr(gsa, "_enum_subkeys", lambda h, _path: iter(
+            (str(c), c) for c in commands if h == gsa.BROWSER_REG_PATHS[hive][0]))
+
+        def open_key(key, path):
+            assert path == r"shell\open\command"
+            if key is None:
+                raise PermissionError(5, "Access is denied")
+            return nullcontext(key)
+
+        monkeypatch.setattr(gsa, "winreg", MagicMock(OpenKey=open_key))
+        monkeypatch.setattr(gsa, "_reg_value", lambda key, name: key if name == "" else "")
+        before = set(gsa.NON_GAME_EXES)
+        gsa.add_registered_browsers()
+        return gsa.NON_GAME_EXES - before
+
+    monkeypatch.setattr(gsa, "BROWSER_REG_PATHS", ((1, "machine"), (2, "user")))
+    return register
+
+
+@pytest.mark.parametrize("hive", [0, 1], ids=["for everyone", "for one user"])
+def test_installed_browsers_are_never_games(browsers, hive):
+    assert browsers(r'"C:\Program Files\Zen Browser\zen.exe"', None, "",
+                    r'"C:\Users\Bob\AppData\Local\Arc\Arc.exe" --flag "x.exe"',
+                    r"C:\Program Files\Mini\mini.exe", "not a command",
+                    hive=hive) == {"zen.exe", "arc.exe", "mini.exe"}
+
+
+def test_a_name_games_use_isnt_taken_from_a_browser(browsers):
+    game = next(iter(gsa.KNOWN_GAME_EXES))
+    assert browsers(r'"C:\Program Files\Opera\launcher.exe"', rf'"C:\x\{game}"') == set()
+
+
+# --- The user name in the diagnostics report ---
+BOB = r"C:\Users\Bob"
+
+
+@pytest.mark.parametrize("text, masked", [
+    (r"root: C:\Users\Bob\Games (3)", r"root: %USERPROFILE%\Games (3)"),
+    (r"(c:\users\BOB\games\x.exe)", r"(%USERPROFILE%\games\x.exe)"),
+    ("C:/Users/Bob/x", "%USERPROFILE%/x"),
+    (r"No such file: 'C:\\Users\\Bob\\x'", r"No such file: '%USERPROFILE%\\x'"),
+    (r"\\?\C:\Users\Bob\x", r"\\?\%USERPROFILE%\x"),
+    (r"in C:\Users\Bob.", "in %USERPROFILE%."),
+    (r"'C:\Users\Bob', C:\Users\Bob", "'%USERPROFILE%', %USERPROFILE%"),
+    (r"C:\Users\Bobby\x", None),
+    (r"C:\Users\Bob.WORK\x", None),
+    (r"C:\Users\Bob-2\x", None),
+    (r"D:\Users\Bob\x", None),
+    ("Bob is playing", None),
+])
+def test_the_user_folder_is_masked(monkeypatch, text, masked):
+    monkeypatch.setattr(gsa, "HOME_DIR", BOB)
+    monkeypatch.setattr(gsa.os.path, "realpath", lambda path: path)
+    assert gsa.mask_home(text) == (masked or text)
+
+
+def test_the_report_leaves_out_the_user_name(monkeypatch):
+    monkeypatch.setattr(gsa, "HOME_DIR", BOB)
+    monkeypatch.setitem(gsa.STEAM_SCAN_INFO, "root", r"c:\users\bob\steam")
+    monkeypatch.setattr(gsa, "get_active_window_titles", lambda: [])
+    monkeypatch.setattr(gsa, "snapshot_processes", lambda: ({}, [], set()))
+    monkeypatch.setattr(gsa, "resolve_named_sources", lambda *args: [])
+    report = gsa.build_diagnostic_report()
+    assert r"%USERPROFILE%\steam" in report
+    assert "bob" not in report.lower()
+
+
+def test_a_failed_report_leaves_out_the_user_name(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(gsa, "HOME_DIR", BOB)
+    monkeypatch.setattr(gsa, "build_diagnostic_report",
+                        MagicMock(side_effect=OSError(rf"can't read {BOB}\x")))
+    monkeypatch.setattr(gsa, "_send_diagnostics_reply", lambda _id, **fields: sent.update(fields))
+    gsa._build_diagnostics_reply("0" * 8)
+    assert sent["report"] == r"Diagnostics failed: can't read %USERPROFILE%\x"

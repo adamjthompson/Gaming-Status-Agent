@@ -1,6 +1,6 @@
 # Troubleshooting and Diagnostics
 
-**Start with Run Diagnostics.** It lists every visible window, the process chain behind it, and whether Gaming Status Agent detected it *and why not* if it didn't, then shows which source won and what would be published. Copy to Clipboard puts the whole report on your clipboard for a bug report. It contains no passwords. Titles of windows that are known not to be games (browsers, chat, launchers) are hidden, and paths inside your user folder start with `%USERPROFILE%` instead of your user name.
+**Start with Run Diagnostics.** It lists every visible window, the process chain behind it, and whether Gaming Status Agent detected it *and why not* if it didn't, then shows which source won and what would be published. Copy to Clipboard puts the whole report on your clipboard for a bug report. It contains no passwords. Titles of windows that are known not to be games (browsers, email, chat, launchers) are hidden, and paths inside your user folder start with `%USERPROFILE%` (`~` on Linux) instead of your user name.
 
 ![The Diagnostics window, showing the settings, updates, and the game being reported](images/diagnostics.png)
 

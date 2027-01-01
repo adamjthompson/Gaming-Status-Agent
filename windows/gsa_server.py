@@ -28,7 +28,7 @@ import urllib.request
 WEBSOCKETS_MIN = (14, 0)  # keep-alive pings in the sync client, InvalidStatus
 try:
     import websockets
-    from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
+    from websockets.exceptions import ConnectionClosed, InvalidStatus
     from websockets.sync.client import connect
     _found = tuple(int(part) for part in websockets.__version__.split(".")[:2] if part.isdigit())
     WEBSOCKETS_ERROR = "" if _found >= WEBSOCKETS_MIN else (
@@ -37,13 +37,10 @@ except ImportError as e:
     connect = None
     WEBSOCKETS_ERROR = f"the websockets package isn't installed ({e})."
 
-    class WebSocketException(Exception):
+    class ConnectionClosed(Exception):
         pass
 
-    class ConnectionClosed(WebSocketException):
-        pass
-
-    class InvalidStatus(WebSocketException):
+    class InvalidStatus(Exception):
         pass
 
 PROTOCOL_VERSION = 1
@@ -548,7 +545,9 @@ class ServerClient:
                 return ws, welcome, which
             except (_Stop, _RetryLater):
                 raise
-            except (OSError, TimeoutError, WebSocketException, ValueError) as e:
+            except Exception as e:
+                # Not only network errors: a proxy setting it can't use or a
+                # reply it can't read must not end the connection thread.
                 failures.append(f"{server}: {_describe(e)}")
         raise ConnectionError("; ".join(failures))
 
@@ -601,9 +600,24 @@ class ServerClient:
                 delay = min(delay * 2, self._max_delay)
                 continue
 
+            started = time.monotonic()
+            try:
+                self._connected(ws, welcome, which)
+                code = self._serve(ws, which)
+            except Exception as e:
+                if time.monotonic() - started >= self._max_delay:
+                    delay = self._min_delay
+                self._drop(ws)
+                if self._stop.is_set():
+                    return
+                # The delay keeps growing if this happens after every connect,
+                # so it neither floods the log nor keeps the server busy.
+                self._set_status(f"Connection dropped after an error ({type(e).__name__}: {e}). "
+                                 f"Trying again in {delay} s.")
+                self._stop.wait(delay)
+                delay = min(delay * 2, self._max_delay)
+                continue
             delay = self._min_delay
-            self._connected(ws, welcome, which)
-            code = self._serve(ws, which)
             self._disconnected(code)
             if self._stop.is_set():
                 return
@@ -612,6 +626,18 @@ class ServerClient:
                 return
             self._set_status(f"Connection lost (code {code}). Reconnecting.")
             self._stop.wait(self._min_delay)
+
+    def _drop(self, ws):
+        """End a connection that's still open. It may have moved to the address
+        at home since ws was opened."""
+        current = self._ws
+        self._disconnected(None)
+        for connection in (current, ws):
+            try:
+                if connection is not None:
+                    connection.close()
+            except Exception:
+                pass
 
     def _serve(self, ws, which):
         """Handle messages until the connection closes. Returns its close code."""
