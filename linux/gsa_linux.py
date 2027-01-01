@@ -48,7 +48,7 @@ import gsa_epic
 import gsa_server
 from gsa_emulators import clean_rom_title
 
-GSA_VERSION = "1.6.0"
+GSA_VERSION = "1.6.1"
 
 # --- GLOBALS & PATHS ---
 client = None
