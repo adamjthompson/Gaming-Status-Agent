@@ -33,7 +33,7 @@ import gsa_emulators
 import gsa_server
 from gsa_emulators import clean_rom_title
  
-GSA_VERSION = "1.9.0"
+GSA_VERSION = "1.9.1"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -5227,6 +5227,31 @@ def open_platforms(icon, item):
     ROOT.after(0, show_platforms_ui)
 
 
+CUSTOM_TYPES = ["Executable (.exe)", "Window Title"]
+CUSTOM_MATCHES = ["Starts With", "Exact Match", "Contains"]
+
+
+def custom_game_rule(game):
+    """A rule as the windows show it, whichever way the config file has it."""
+    g_type = game.get("type") or ("Executable (.exe)" if game.get("exe") else "Window Title")
+    target = game.get("target", game.get("exe", game.get("window", "")))
+    return {"title": str(game.get("title", "")), "type": str(g_type),
+            "target": str(target), "match": str(game.get("match", "Starts With"))}
+
+
+def change_custom_games(change):
+    """Apply change() to a copy of the rules, and save it. False, with the old
+    rules kept, if they couldn't be saved."""
+    before = CONFIG.get("CUSTOM_GAMES", [])
+    games = list(before)
+    change(games)
+    CONFIG["CUSTOM_GAMES"] = games
+    if save_config():
+        return True
+    CONFIG["CUSTOM_GAMES"] = before
+    return False
+
+
 def show_custom_games_ui():
     if _focus_existing("custom_games"):
         return
@@ -5252,82 +5277,95 @@ def show_custom_games_ui():
     tree.column('match', width=110)
     tree.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
 
-    def refresh_list():
+    # Each row's id is its rule's place in the list.
+    def refresh_list(select=None):
         for item in tree.get_children():
             tree.delete(item)
-        for game in CONFIG.get("CUSTOM_GAMES", []):
-            g_type = game.get("type", "Executable (.exe)" if game.get("exe") else "Window Title")
-            target = game.get("target", game.get("exe", game.get("window", "")))
-            tree.insert('', tk.END, values=(game.get("title", ""), g_type, target, game.get("match", "Starts With")))
+        for index, game in enumerate(CONFIG.get("CUSTOM_GAMES", [])):
+            rule = custom_game_rule(game)
+            tree.insert('', tk.END, iid=str(index),
+                        values=(rule["title"], rule["type"], rule["target"], rule["match"]))
+        if select is not None:
+            tree.selection_set(str(select))
 
     refresh_list()
 
-    def add_game():
-        add_win = tk.Toplevel(cg_win)
-        add_win.title("Add Custom Game")
-        add_win.geometry("380x280")
+    def edit_rule(index=None):
+        """The window for a new rule, or for the one at index."""
+        rule = {} if index is None else custom_game_rule(CONFIG["CUSTOM_GAMES"][index])
+        rule_win = tk.Toplevel(cg_win)
+        rule_win.title("Add Custom Game" if index is None else "Edit Custom Game")
+        rule_win.geometry("380x280")
 
-        tk.Label(add_win, text="Game Title:").pack(pady=2)
-        title_entry = tk.Entry(add_win, width=40)
+        def choice(value, choices):
+            return value if value in choices else choices[0]
+
+        tk.Label(rule_win, text="Game Title:").pack(pady=2)
+        title_entry = tk.Entry(rule_win, width=40)
+        title_entry.insert(0, rule.get("title", ""))
         title_entry.pack()
 
-        tk.Label(add_win, text="Match Method:").pack(pady=2)
-        type_var = tk.StringVar(value="Executable (.exe)")
-        ttk.Combobox(add_win, textvariable=type_var, values=["Executable (.exe)", "Window Title"], state="readonly", width=37).pack()
+        tk.Label(rule_win, text="Match Method:").pack(pady=2)
+        type_var = tk.StringVar(value=choice(rule.get("type"), CUSTOM_TYPES))
+        ttk.Combobox(rule_win, textvariable=type_var, values=CUSTOM_TYPES, state="readonly", width=37).pack()
 
-        tk.Label(add_win, text="Target Value (e.g., game.exe or Window Name):").pack(pady=2)
-        target_entry = tk.Entry(add_win, width=40)
+        tk.Label(rule_win, text="Target Value (e.g., game.exe or Window Name):").pack(pady=2)
+        target_entry = tk.Entry(rule_win, width=40)
+        target_entry.insert(0, rule.get("target", ""))
         target_entry.pack()
 
-        tk.Label(add_win, text="Window Match Rule (Only applies to Window Title):").pack(pady=2)
-        match_var = tk.StringVar(value="Starts With")
-        ttk.Combobox(add_win, textvariable=match_var, values=["Starts With", "Exact Match", "Contains"], state="readonly", width=37).pack()
+        tk.Label(rule_win, text="Window Match Rule (Only applies to Window Title):").pack(pady=2)
+        match_var = tk.StringVar(value=choice(rule.get("match"), CUSTOM_MATCHES))
+        ttk.Combobox(rule_win, textvariable=match_var, values=CUSTOM_MATCHES, state="readonly", width=37).pack()
 
-        def save_new():
-            t = title_entry.get().strip()
-            g_type = type_var.get()
-            target = target_entry.get().strip()
-            m = match_var.get()
-
-            if not t:
-                messagebox.showerror("Error", "Game Title is required.")
+        def save_rule():
+            new = {"title": title_entry.get().strip(), "type": type_var.get(),
+                   "target": target_entry.get().strip(), "match": match_var.get()}
+            if not new["title"]:
+                messagebox.showerror("Error", "Game Title is required.", parent=rule_win)
                 return
-            if not target:
-                messagebox.showerror("Error", "Target Value is required.")
+            if not new["target"]:
+                messagebox.showerror("Error", "Target Value is required.", parent=rule_win)
                 return
 
-            CONFIG.setdefault("CUSTOM_GAMES", []).append({
-                "title": t,
-                "type": g_type,
-                "target": target,
-                "match": m
-            })
-            if not save_config():
-                messagebox.showerror("Error", "Could not save. See gsa_debug.log for details.")
+            def change(games):
+                if index is None:
+                    games.append(new)
+                else:
+                    games[index] = new
+
+            if not change_custom_games(change):
+                messagebox.showerror("Error", "Could not save. See gsa_debug.log for details.",
+                                     parent=rule_win)
                 return
 
-            refresh_list()
-            add_win.destroy()
+            refresh_list(index)
+            rule_win.destroy()
             restart_services()
 
-        tk.Button(add_win, text="Save Game", command=save_new).pack(pady=15)
-        add_win.transient(cg_win)
-        add_win.grab_set()
+        tk.Button(rule_win, text="Save Game", command=save_rule).pack(pady=15)
+        rule_win.transient(cg_win)
+        rule_win.grab_set()
+
+    def edit_game():
+        selected = tree.selection()
+        if selected:
+            edit_rule(int(selected[0]))
+
+    def edit_clicked_game(event):
+        # Not for a double-click on a heading or below the last rule.
+        row = tree.identify_row(event.y)
+        if row:
+            edit_rule(int(row))
+
+    tree.bind("<Double-1>", edit_clicked_game)
 
     def remove_game():
         selected = tree.selection()
         if not selected:
             return
-        item_values = tree.item(selected[0])['values']
-
-        CONFIG["CUSTOM_GAMES"] = [
-            g for g in CONFIG.get("CUSTOM_GAMES", [])
-            if not (str(g.get("title", "")) == str(item_values[0])
-                    and str(g.get("target", g.get("exe", g.get("window", "")))) == str(item_values[2]))
-        ]
-
-        if not save_config():
-            messagebox.showerror("Error", "Could not save. See gsa_debug.log for details.")
+        if not change_custom_games(lambda games: games.pop(int(selected[0]))):
+            messagebox.showerror("Error", "Could not save. See gsa_debug.log for details.", parent=cg_win)
             return
 
         refresh_list()
@@ -5335,7 +5373,8 @@ def show_custom_games_ui():
 
     btn_frame = tk.Frame(cg_win)
     btn_frame.pack(pady=10)
-    tk.Button(btn_frame, text="Add Game", command=add_game, width=15).pack(side=tk.LEFT, padx=10)
+    tk.Button(btn_frame, text="Add Game", command=edit_rule, width=15).pack(side=tk.LEFT, padx=10)
+    tk.Button(btn_frame, text="Edit Selected", command=edit_game, width=15).pack(side=tk.LEFT, padx=10)
     tk.Button(btn_frame, text="Remove Selected", command=remove_game, width=15).pack(side=tk.LEFT, padx=10)
 
     cg_win.focus_force()

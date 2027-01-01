@@ -149,3 +149,45 @@ def test_a_client_that_never_connected_is_stopped_too(agent, refused, monkeypatc
     client.loop_stop.assert_called_once()
     client.disconnect.assert_called_once()
     assert agent.client is None
+
+
+# --- Editing Custom Games ---
+@pytest.fixture(params=[gsa_tracker, gsa_linux], ids=["windows", "linux"])
+def rules(request, monkeypatch):
+    agent = request.param
+    monkeypatch.setitem(agent.CONFIG, "CUSTOM_GAMES", [{"title": "A"}, {"title": "B"}, {"title": "C"}])
+    return agent
+
+
+def test_an_edited_rule_keeps_its_place(rules, monkeypatch):
+    saved = []
+    monkeypatch.setattr(rules, "save_config",
+                        lambda: saved.append([g["title"] for g in rules.CONFIG["CUSTOM_GAMES"]]) or True)
+    assert rules.change_custom_games(lambda games: games.__setitem__(1, {"title": "New"}))
+    assert saved == [["A", "New", "C"]]
+
+
+def test_a_rule_that_couldnt_be_saved_is_put_back(rules, monkeypatch):
+    monkeypatch.setattr(rules, "save_config", lambda: False)
+    before = rules.CONFIG["CUSTOM_GAMES"]
+    assert not rules.change_custom_games(lambda games: games.pop(0))
+    assert rules.CONFIG["CUSTOM_GAMES"] is before
+    assert [g["title"] for g in before] == ["A", "B", "C"]
+
+
+@pytest.mark.parametrize("agent, rule, shown", [
+    (gsa_tracker, {"title": "Old", "exe": "old.exe"}, ("Old", "Executable (.exe)", "old.exe", "Starts With")),
+    (gsa_tracker, {"title": "Old", "window": "Old Game", "match": "Contains"},
+     ("Old", "Window Title", "Old Game", "Contains")),
+    (gsa_tracker, {"title": 2048, "type": "Window Title", "target": 2048, "match": "Exact Match"},
+     ("2048", "Window Title", "2048", "Exact Match")),
+    (gsa_linux, {"title": "Celeste", "type": "Executable (.exe)", "target": "Celeste.exe"},
+     ("Celeste", "Process Name", "Celeste.exe", "Starts With")),
+    (gsa_linux, {"title": "Celeste", "type": "Window Title", "target": "Celeste", "match": "Contains"},
+     ("Celeste", "Window Title", "Celeste", "Contains")),
+])
+def test_every_kind_of_rule_opens_for_editing(agent, rule, shown):
+    fields = agent.custom_game_rule(rule)
+    assert tuple(fields[key] for key in ("title", "type", "target", "match")) == shown
+    assert fields["type"] in agent.CUSTOM_TYPES
+    assert fields["match"] in agent.CUSTOM_MATCHES
