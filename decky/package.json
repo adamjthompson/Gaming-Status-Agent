@@ -1,6 +1,6 @@
 {
   "name": "gaming-status-decky",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Reports what you're playing on your Steam Deck to Home Assistant over MQTT or through a Gaming Status Server, for the Gaming Status integration.",
   "type": "module",
   "scripts": {
