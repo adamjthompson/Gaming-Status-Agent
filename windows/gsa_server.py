@@ -107,6 +107,10 @@ def ssl_context():
     """A TLS context that verifies servers against the system's certificates."""
     if not _SSL_CONTEXT:
         context = ssl.create_default_context()
+        # Python 3.13 and later also refuse certificates that leave out optional
+        # details, as a homemade certificate authority's often do. Everything
+        # else about them is still checked.
+        context.verify_flags &= ~ssl.VERIFY_X509_STRICT
         if not context.cert_store_stats().get("x509_ca"):
             for bundle in _CA_BUNDLES:
                 if os.path.isfile(bundle):
