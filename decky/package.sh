@@ -19,6 +19,7 @@ PYTHON_VERSION="3.11"
 
 version="$(node -p 'require("./package.json").version')"
 # pnpm pinned exactly, like the lockfile it installs from.
+# package.json has the same version, for Dependabot: change them together.
 npx -y pnpm@9.15.9 install --frozen-lockfile
 npx -y pnpm@9.15.9 run typecheck
 npx -y pnpm@9.15.9 run build
